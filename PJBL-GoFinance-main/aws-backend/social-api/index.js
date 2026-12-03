@@ -43,6 +43,26 @@ function generateReferralCode() {
   return `GF-LN-${rand}`;
 }
 
+let userCols;
+async function getUserColumns(db) {
+  if (!userCols) {
+    const [cols] = await db.query('SHOW COLUMNS FROM users');
+    const names = new Set(cols.map((c) => c.Field));
+    const idCol = names.has('cognito_sub')
+      ? 'cognito_sub'
+      : names.has('user_id')
+      ? 'user_id'
+      : 'id';
+    const nameCol = names.has('full_name')
+      ? 'full_name'
+      : names.has('name')
+      ? 'name'
+      : 'email';
+    userCols = { idCol, nameCol };
+  }
+  return userCols;
+}
+
 exports.handler = async (event) => {
   const method = event.requestContext?.http?.method || event.httpMethod || 'GET';
   if (method === 'OPTIONS') return json(200, { ok: true });
@@ -55,16 +75,18 @@ exports.handler = async (event) => {
   const db = getPool();
 
   try {
+    const { idCol, nameCol } = await getUserColumns(db);
+
     // 1. Cari user berdasarkan nama atau email
     if (method === 'GET' && path.endsWith('/users/search')) {
       const q = (event.queryStringParameters?.q || '').trim();
       if (!q) return json(200, { data: [] });
       const like = `%${q}%`;
       const [rows] = await db.query(
-        `SELECT cognito_sub AS id, full_name AS name, email
+        `SELECT CAST(${idCol} AS CHAR) AS id, COALESCE(${nameCol}, email) AS name, email
          FROM users
-         WHERE cognito_sub <> ?
-           AND (full_name LIKE ? OR email LIKE ?)
+         WHERE CAST(${idCol} AS CHAR) <> ?
+           AND (${nameCol} LIKE ? OR email LIKE ?)
          LIMIT 25`,
         [userId, like, like]
       );
@@ -74,15 +96,15 @@ exports.handler = async (event) => {
     // 2. Daftar teman yang sudah diterima
     if (method === 'GET' && path.endsWith('/friends')) {
       const [rows] = await db.query(
-        `SELECT u.cognito_sub AS id, u.full_name AS name, u.email,
+        `SELECT CAST(u.${idCol} AS CHAR) AS id, COALESCE(u.${nameCol}, u.email) AS name, u.email,
                 (SELECT COUNT(*) FROM chat_messages m
-                 WHERE m.sender_user_id = u.cognito_sub
+                 WHERE m.sender_user_id = CAST(u.${idCol} AS CHAR)
                    AND m.receiver_user_id = ? AND m.is_read = 0) AS unread_count
          FROM friendships f
          JOIN users u
-           ON u.cognito_sub = IF(f.user_a = ?, f.user_b, f.user_a)
+           ON CAST(u.${idCol} AS CHAR) = IF(f.user_a = ?, f.user_b, f.user_a)
          WHERE f.user_a = ? OR f.user_b = ?
-         ORDER BY u.full_name ASC`,
+         ORDER BY name ASC`,
         [userId, userId, userId, userId]
       );
       return json(200, { data: rows });
@@ -92,11 +114,11 @@ exports.handler = async (event) => {
     if (method === 'GET' && path.endsWith('/friends/requests')) {
       const [rows] = await db.query(
         `SELECT fr.id, fr.sender_user_id, fr.receiver_user_id, fr.status, fr.created_at,
-                su.full_name AS sender_name, su.email AS sender_email,
-                ru.full_name AS receiver_name, ru.email AS receiver_email
+                COALESCE(su.${nameCol}, su.email) AS sender_name, su.email AS sender_email,
+                COALESCE(ru.${nameCol}, ru.email) AS receiver_name, ru.email AS receiver_email
          FROM friend_requests fr
-         LEFT JOIN users su ON su.cognito_sub = fr.sender_user_id
-         LEFT JOIN users ru ON ru.cognito_sub = fr.receiver_user_id
+         LEFT JOIN users su ON CAST(su.${idCol} AS CHAR) = fr.sender_user_id
+         LEFT JOIN users ru ON CAST(ru.${idCol} AS CHAR) = fr.receiver_user_id
          WHERE (fr.receiver_user_id = ? OR fr.sender_user_id = ?)
            AND fr.status = 'pending'
          ORDER BY fr.created_at DESC`,

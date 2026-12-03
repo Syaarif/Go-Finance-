@@ -47,6 +47,7 @@ class _FriendsPageState extends State<FriendsPage>
     setState(() => _isSearching = true);
     final results =
         await context.read<SocialProvider>().searchUsers(q);
+    if (!mounted) return;
     setState(() {
       _searchResults = results;
       _isSearching = false;
@@ -161,6 +162,7 @@ class _FriendsPageState extends State<FriendsPage>
                 results: _searchResults,
                 friends: social.friends,
                 outgoing: social.pendingOutgoing,
+                searchError: social.searchError,
               ))
             else ...[
               TabBar(
@@ -584,13 +586,22 @@ class _SearchResultsList extends StatelessWidget {
   final List<AppUserProfile> results;
   final List<AppUserProfile> friends;
   final List<FriendRequestModel> outgoing;
+  final String? searchError;
   const _SearchResultsList(
       {required this.results,
       required this.friends,
-      required this.outgoing});
+      required this.outgoing,
+      this.searchError});
 
   @override
   Widget build(BuildContext context) {
+    if (searchError != null) {
+      return _EmptyState(
+        icon: Icons.cloud_off_rounded,
+        title: 'Gagal mencari pengguna',
+        subtitle: searchError!,
+      );
+    }
     if (results.isEmpty) {
       return _EmptyState(
         icon: Icons.person_search_outlined,

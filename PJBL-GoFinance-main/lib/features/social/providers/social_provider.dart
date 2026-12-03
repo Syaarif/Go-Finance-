@@ -22,7 +22,9 @@ class SocialProvider extends ChangeNotifier {
 
   bool _isLoading = false;
   String? _error;
+  String? _searchError;
   String _myUserId = '';
+  String _myEmail = '';
 
   List<AppUserProfile> get friends => List.unmodifiable(_friends);
   List<FriendRequestModel> get pendingIncoming =>
@@ -33,6 +35,7 @@ class SocialProvider extends ChangeNotifier {
       List.unmodifiable(_sharedSavings);
   bool get isLoading => _isLoading;
   String? get error => _error;
+  String? get searchError => _searchError;
 
   int get totalUnread =>
       _friends.fold(0, (sum, f) => sum + f.unreadCount);
@@ -49,6 +52,7 @@ class SocialProvider extends ChangeNotifier {
     final token = await AwsAuthService.instance.getToken();
     if (token != null && token.isNotEmpty) {
       _myUserId = _extractSubFromToken(token);
+      _myEmail = _extractEmailFromToken(token);
     }
 
     // load cached friends
@@ -74,6 +78,19 @@ class SocialProvider extends ChangeNotifier {
       final payload = utf8.decode(base64Url.decode(base64Url.normalize(parts[1])));
       final map = jsonDecode(payload) as Map<String, dynamic>;
       return map['sub']?.toString() ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  String _extractEmailFromToken(String token) {
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3) return '';
+      final payload =
+          utf8.decode(base64Url.decode(base64Url.normalize(parts[1])));
+      final map = jsonDecode(payload) as Map<String, dynamic>;
+      return (map['email'] ?? '').toString().trim().toLowerCase();
     } catch (_) {
       return '';
     }
@@ -149,15 +166,24 @@ class SocialProvider extends ChangeNotifier {
   }
 
   Future<List<AppUserProfile>> searchUsers(String q) async {
-    if (q.trim().isEmpty) return [];
+    if (q.trim().isEmpty) {
+      _searchError = null;
+      return [];
+    }
+    _searchError = null;
     try {
       final raw = await AwsApiService.instance.searchUsers(q);
       return raw
           .map((e) =>
               AppUserProfile.fromJson(Map<String, dynamic>.from(e as Map)))
+          .where((u) =>
+              u.id != _myUserId &&
+              (_myEmail.isEmpty || u.email.trim().toLowerCase() != _myEmail))
           .toList();
     } catch (e) {
+      _searchError = e.toString();
       debugPrint('[SocialProvider] searchUsers error: $e');
+      notifyListeners();
       return [];
     }
   }
