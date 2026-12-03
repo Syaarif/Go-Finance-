@@ -4,12 +4,14 @@ class AppUserProfile {
   final String name;
   final String email;
   final int unreadCount;
+  final String? friendshipStatus;
 
   const AppUserProfile({
     required this.id,
     required this.name,
     required this.email,
     this.unreadCount = 0,
+    this.friendshipStatus,
   });
 
   String get initials {
@@ -19,11 +21,13 @@ class AppUserProfile {
     return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
   }
 
-  AppUserProfile copyWith({int? unreadCount}) => AppUserProfile(
+  AppUserProfile copyWith({int? unreadCount, String? friendshipStatus}) =>
+      AppUserProfile(
         id: id,
         name: name,
         email: email,
         unreadCount: unreadCount ?? this.unreadCount,
+        friendshipStatus: friendshipStatus ?? this.friendshipStatus,
       );
 
   Map<String, dynamic> toJson() => {
@@ -31,14 +35,28 @@ class AppUserProfile {
         'name': name,
         'email': email,
         'unreadCount': unreadCount,
+        if (friendshipStatus != null) 'friendship_status': friendshipStatus,
       };
 
-  factory AppUserProfile.fromJson(Map<String, dynamic> json) => AppUserProfile(
-        id: json['id'].toString(),
-        name: (json['name'] ?? json['full_name'] ?? 'Pengguna').toString(),
-        email: (json['email'] ?? '').toString(),
-        unreadCount: (json['unread_count'] ?? json['unreadCount'] ?? 0) as int,
-      );
+  factory AppUserProfile.fromJson(Map<String, dynamic> json) {
+    final rawUnread = json['unread_count'] ?? json['unreadCount'] ?? 0;
+    final parsedUnread = rawUnread is num
+        ? rawUnread.toInt()
+        : int.tryParse(rawUnread.toString()) ?? 0;
+    final rawName =
+        (json['full_name'] ?? json['name'] ?? '').toString().trim();
+    final email = (json['email'] ?? '').toString();
+    return AppUserProfile(
+      id: (json['cognito_sub'] ?? json['user_id'] ?? json['id'] ?? '')
+          .toString(),
+      name: rawName.isNotEmpty
+          ? rawName
+          : (email.isNotEmpty ? email.split('@').first : 'Pengguna'),
+      email: email,
+      unreadCount: parsedUnread,
+      friendshipStatus: json['friendship_status']?.toString(),
+    );
+  }
 }
 
 enum FriendRequestStatus { pending, accepted, declined }

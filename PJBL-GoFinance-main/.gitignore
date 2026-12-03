@@ -52,5 +52,7 @@ app.*.map.json
 **/.env
 .env.*
 **/.env.*
+env.json
+**/env.json
 !.env.example
 !**/.env.example

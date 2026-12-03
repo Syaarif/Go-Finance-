@@ -26,5 +26,7 @@ gofinance_keystore_base64.txt
 **/.env
 .env.*
 **/.env.*
+env.json
+**/env.json
 !.env.example
 !**/.env.example

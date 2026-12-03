@@ -124,20 +124,25 @@ class SocialProvider extends ChangeNotifier {
       final requests = <FriendRequestModel>[];
       for (final e in rawReqs) {
         final m = Map<String, dynamic>.from(e as Map);
-        final senderId = m['sender_user_id'].toString();
-        final receiverId = m['receiver_user_id'].toString();
-        final isIncoming = receiverId == _myUserId;
+        final senderId =
+            (m['sender_user_id'] ?? m['user_id'] ?? '').toString();
+        final receiverId =
+            (m['receiver_user_id'] ?? _myUserId).toString();
+        final isIncoming = m['receiver_user_id'] == null
+            ? true
+            : (receiverId == _myUserId);
         requests.add(FriendRequestModel(
-          id: m['id'].toString(),
+          id: (m['id'] ?? m['request_id'] ?? '').toString(),
           fromUser: AppUserProfile(
             id: senderId,
-            name: m['sender_name']?.toString() ?? 'Pengguna',
-            email: m['sender_email']?.toString() ?? '',
+            name: (m['sender_name'] ?? m['full_name'] ?? 'Pengguna')
+                .toString(),
+            email: (m['sender_email'] ?? m['email'] ?? '').toString(),
           ),
           toUser: AppUserProfile(
             id: receiverId,
-            name: m['receiver_name']?.toString() ?? 'Pengguna',
-            email: m['receiver_email']?.toString() ?? '',
+            name: (m['receiver_name'] ?? 'Pengguna').toString(),
+            email: (m['receiver_email'] ?? '').toString(),
           ),
           isIncoming: isIncoming,
           status: FriendRequestStatus.pending,
@@ -147,11 +152,15 @@ class SocialProvider extends ChangeNotifier {
       }
       _requests = requests;
 
-      final rawSavings = await AwsApiService.instance.getSharedSavings();
-      _sharedSavings = rawSavings
-          .map((e) =>
-              SharedSavingModel.fromJson(Map<String, dynamic>.from(e as Map)))
-          .toList();
+      try {
+        final rawSavings = await AwsApiService.instance.getSharedSavings();
+        _sharedSavings = rawSavings
+            .map((e) => SharedSavingModel.fromJson(
+                Map<String, dynamic>.from(e as Map)))
+            .toList();
+      } catch (_) {
+        // Endpoint /shared-savings opsional jika belum di-deploy di Lambda
+      }
 
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(

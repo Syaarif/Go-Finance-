@@ -128,43 +128,21 @@ class AwsApiService {
     final cleanQuery = query.trim();
     if (cleanQuery.isEmpty) return [];
 
-    try {
-      final uri = Uri.parse('${AwsConfig.apiBaseUrl}/users/search')
-          .replace(queryParameters: {'q': cleanQuery});
-      final res = await http.get(uri, headers: await _authHeaders());
-      if (res.statusCode == 200) {
-        final decoded = jsonDecode(res.body);
-        return List<dynamic>.from(decoded['data'] ?? []);
-      }
-    } catch (_) {
-      // Lanjut ke fallback /admin/users jika endpoint /users/search belum aktif
+    final uri = Uri.parse('${AwsConfig.apiBaseUrl}/users/search')
+        .replace(queryParameters: {'q': cleanQuery});
+    final res = await http.get(uri, headers: await _authHeaders());
+    if (res.statusCode == 200) {
+      final decoded = jsonDecode(res.body);
+      return List<dynamic>.from(decoded['data'] ?? []);
     }
-
-    // Fallback ke endpoint /admin/users yang sudah ada di RDS
-    final adminRes = await http.get(
-      Uri.parse('${AwsConfig.apiBaseUrl}/admin/users'),
-      headers: await _authHeaders(),
-    );
-    if (adminRes.statusCode == 200) {
-      final decoded = jsonDecode(adminRes.body);
-      final allUsers = List<dynamic>.from(decoded['data'] ?? []);
-      final qLower = cleanQuery.toLowerCase();
-      return allUsers.where((item) {
-        final m = Map<String, dynamic>.from(item as Map);
-        final name = (m['full_name'] ?? m['name'] ?? '').toString().toLowerCase();
-        final email = (m['email'] ?? '').toString().toLowerCase();
-        return name.contains(qLower) || email.contains(qLower);
-      }).map((item) {
-        final m = Map<String, dynamic>.from(item as Map);
-        return {
-          'id': (m['cognito_sub'] ?? m['user_id'] ?? m['id'] ?? '').toString(),
-          'name': (m['full_name'] ?? m['name'] ?? m['email'] ?? 'Pengguna').toString(),
-          'email': (m['email'] ?? '').toString(),
-        };
-      }).toList();
+    if (res.statusCode == 404) {
+      throw Exception(
+        'Endpoint /users/search belum di-deploy di AWS API Gateway. '
+        'Deploy Lambda social-api dan tambahkan route GET /users/search terlebih dahulu.',
+      );
     }
     throw Exception(
-      'Gagal mencari pengguna (${adminRes.statusCode}): ${adminRes.body}',
+      'Gagal mencari pengguna (${res.statusCode}): ${res.body}',
     );
   }
 
@@ -196,7 +174,10 @@ class AwsApiService {
     final res = await http.post(
       Uri.parse('${AwsConfig.apiBaseUrl}/friends/request'),
       headers: await _authHeaders(),
-      body: jsonEncode({'target_user_id': targetUserId}),
+      body: jsonEncode({
+        'receiver_user_id': targetUserId,
+        'target_user_id': targetUserId,
+      }),
     );
     if (res.statusCode != 201 && res.statusCode != 200) {
       throw Exception('Gagal mengirim permintaan (${res.statusCode}): ${res.body}');
@@ -210,7 +191,11 @@ class AwsApiService {
     final res = await http.post(
       Uri.parse('${AwsConfig.apiBaseUrl}/friends/respond'),
       headers: await _authHeaders(),
-      body: jsonEncode({'request_id': requestId, 'accept': accept}),
+      body: jsonEncode({
+        'request_id': int.tryParse(requestId) ?? requestId,
+        'action': accept ? 'accept' : 'decline',
+        'accept': accept,
+      }),
     );
     if (res.statusCode != 200) {
       throw Exception('Gagal memproses permintaan (${res.statusCode}): ${res.body}');

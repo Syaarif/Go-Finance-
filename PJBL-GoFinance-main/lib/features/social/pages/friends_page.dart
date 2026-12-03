@@ -620,8 +620,10 @@ class _SearchResultsList extends StatelessWidget {
       itemCount: results.length,
       itemBuilder: (ctx, i) {
         final user = results[i];
-        final isFriend = friends.any((f) => f.id == user.id);
-        final hasSent = outgoing.any((r) => r.toUser.id == user.id);
+        final isFriend = user.friendshipStatus == 'friend' ||
+            friends.any((f) => f.id == user.id);
+        final hasSent = user.friendshipStatus == 'pending_sent' ||
+            outgoing.any((r) => r.toUser.id == user.id);
         return _SearchResultTile(
           user: user,
           isFriend: isFriend,
