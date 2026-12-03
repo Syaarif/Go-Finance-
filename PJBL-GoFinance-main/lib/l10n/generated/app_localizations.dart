@@ -1055,20 +1055,32 @@ abstract class AppLocalizations {
   /// No description provided for @markBillDoneTitle.
   ///
   /// In id, this message translates to:
-  /// **'Tandai Selesai?'**
+  /// **'Bayar Tagihan?'**
   String get markBillDoneTitle;
 
   /// No description provided for @markBillDoneConfirmation.
   ///
   /// In id, this message translates to:
-  /// **'Tandai tagihan \"{billName}\" (Rp {amount}) sebagai selesai? Tagihan akan dihapus dari daftar dan pengingat dibatalkan.'**
+  /// **'Bayar tagihan \"{billName}\" sebesar Rp {amount}? Saldo aktif akan berkurang, transaksi pengeluaran akan dicatat, dan pengingat dibatalkan.'**
   String markBillDoneConfirmation(Object billName, Object amount);
 
   /// No description provided for @markDone.
   ///
   /// In id, this message translates to:
-  /// **'Tandai Selesai'**
+  /// **'Bayar Sekarang'**
   String get markDone;
+
+  /// No description provided for @billPaidSuccess.
+  ///
+  /// In id, this message translates to:
+  /// **'Tagihan {billName} dibayar (-Rp {amount})'**
+  String billPaidSuccess(Object billName, Object amount);
+
+  /// No description provided for @undoAction.
+  ///
+  /// In id, this message translates to:
+  /// **'Urungkan'**
+  String get undoAction;
 
   /// No description provided for @overdueDays.
   ///
@@ -2077,6 +2089,78 @@ abstract class AppLocalizations {
   /// In id, this message translates to:
   /// **'Transaksi {merchant} berhasil disimpan.'**
   String receiptTransactionSaved(Object merchant);
+
+  /// No description provided for @scanReceiptStep.
+  ///
+  /// In id, this message translates to:
+  /// **'Foto Struk'**
+  String get scanReceiptStep;
+
+  /// No description provided for @captureReceiptTitle.
+  ///
+  /// In id, this message translates to:
+  /// **'Foto struk belanja'**
+  String get captureReceiptTitle;
+
+  /// No description provided for @captureReceiptSubtitle.
+  ///
+  /// In id, this message translates to:
+  /// **'Arahkan kamera ke struk dan pastikan tulisan terbaca jelas.'**
+  String get captureReceiptSubtitle;
+
+  /// No description provided for @capturedPhoto.
+  ///
+  /// In id, this message translates to:
+  /// **'Foto struk'**
+  String get capturedPhoto;
+
+  /// No description provided for @noPhotoCaptured.
+  ///
+  /// In id, this message translates to:
+  /// **'Belum ada foto struk'**
+  String get noPhotoCaptured;
+
+  /// No description provided for @tapToOpenCamera.
+  ///
+  /// In id, this message translates to:
+  /// **'Ketuk untuk Buka Kamera'**
+  String get tapToOpenCamera;
+
+  /// No description provided for @openingCamera.
+  ///
+  /// In id, this message translates to:
+  /// **'Membuka kamera...'**
+  String get openingCamera;
+
+  /// No description provided for @cameraReceiptHint.
+  ///
+  /// In id, this message translates to:
+  /// **'Foto langsung dari kamera, mendukung JPG/PNG'**
+  String get cameraReceiptHint;
+
+  /// No description provided for @retakePhoto.
+  ///
+  /// In id, this message translates to:
+  /// **'Foto ulang'**
+  String get retakePhoto;
+
+  /// No description provided for @photoReadyForScan.
+  ///
+  /// In id, this message translates to:
+  /// **'Siap dipindai'**
+  String get photoReadyForScan;
+
+  /// No description provided for @photoNotSavedNotice.
+  ///
+  /// In id, this message translates to:
+  /// **'Foto hanya diproses sementara dan tidak disimpan di server.'**
+  String get photoNotSavedNotice;
+
+  /// No description provided for @cameraUnavailable.
+  ///
+  /// In id, this message translates to:
+  /// **'Kamera tidak tersedia di perangkat ini.'**
+  String get cameraUnavailable;
 }
 
 class _AppLocalizationsDelegate

@@ -194,6 +194,21 @@ class BillProvider extends ChangeNotifier {
     await _notificationService.cancelBillReminders(billId);
   }
 
+  /// Kembalikan tagihan ke status belum dibayar (`isDone = false`) dan
+  /// jadwalkan ulang pengingatnya (mis. saat pembayaran dibatalkan/undo).
+  Future<void> markAsUndone(String billId) async {
+    final index = _bills.indexWhere((b) => b.id == billId);
+    if (index == -1) return;
+
+    final restored = _bills[index].copyWith(isDone: false);
+    _bills[index] = restored;
+    _sortBills();
+    notifyListeners();
+
+    await _saveToStorage();
+    await _notificationService.scheduleBillReminders(restored);
+  }
+
   /// Hapus tagihan dan batalkan notifikasinya.
   Future<void> deleteBill(String billId) async {
     _bills.removeWhere((b) => b.id == billId);

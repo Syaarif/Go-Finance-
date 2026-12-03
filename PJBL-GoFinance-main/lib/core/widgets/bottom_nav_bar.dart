@@ -10,10 +10,11 @@ import 'package:go_finance/l10n/generated/app_localizations.dart';
 import 'package:go_finance/features/home/pages/home_page.dart';
 import 'package:go_finance/features/receipts/pages/upload_receipt_page.dart';
 import 'package:go_finance/features/savings/pages/savings_page.dart';
+import 'package:go_finance/features/social/pages/friends_page.dart';
 import 'package:go_finance/features/transactions/pages/transactions_page.dart';
 
 /// Enum tab utama pada Bottom Navigation Go Finance.
-enum NavTab { home, transactions, savings, bills }
+enum NavTab { home, transactions, savings, bills, social }
 
 // ===== BOTTOM NAV START: pakai di halaman lain =====
 // Pada Scaffold: bottomNavigationBar: AppBottomNav(currentIndex: NavTab.bills)
@@ -46,6 +47,9 @@ class AppBottomNav extends StatelessWidget {
         break;
       case NavTab.bills:
         destination = const BillsPage();
+        break;
+      case NavTab.social:
+        destination = const FriendsPage();
         break;
     }
 
@@ -154,6 +158,14 @@ class AppBottomNav extends StatelessWidget {
                   onTap: () => _handleTabTap(context, NavTab.bills),
                 ),
               ),
+              Expanded(
+                child: _NavBarItemIcon(
+                  label: 'Teman',
+                  icon: Icons.people_rounded,
+                  isActive: currentIndex == NavTab.social,
+                  onTap: () => _handleTabTap(context, NavTab.social),
+                ),
+              ),
             ],
           ),
         ),
@@ -202,6 +214,50 @@ class _NavBarItem extends StatelessWidget {
                 style: AppTextStyles.navLabel(isActive: isActive).copyWith(
                   color: color,
                 ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavBarItemIcon extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool isActive;
+  final VoidCallback onTap;
+
+  const _NavBarItemIcon({
+    required this.label,
+    required this.icon,
+    required this.isActive,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color =
+        isActive ? context.colors.primaryText : context.colors.mutedText;
+    return Material(
+      color: context.colors.canvas.withValues(alpha: 0),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+        child: SizedBox(
+          height: AppSpacing.bottomNavHeight,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: color, size: AppSpacing.navIconSize),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                label,
+                style: AppTextStyles.navLabel(isActive: isActive)
+                    .copyWith(color: color),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -279,6 +335,7 @@ class MainTabPlaceholderPage extends StatelessWidget {
       case NavTab.savings:
         return 'assets/svg/nav_savings.svg';
       case NavTab.bills:
+      case NavTab.social:
         return 'assets/svg/nav_bills.svg';
     }
   }

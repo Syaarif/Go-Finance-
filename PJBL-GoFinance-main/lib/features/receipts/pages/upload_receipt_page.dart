@@ -1,7 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
-import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:go_finance/core/theme/app_colors.dart';
 import 'package:go_finance/core/theme/app_spacing.dart';
 import 'package:go_finance/core/theme/app_text_styles.dart';
@@ -22,7 +23,8 @@ class UploadReceiptPage extends StatefulWidget {
 }
 
 class _UploadReceiptPageState extends State<UploadReceiptPage> {
-  PlatformFile? _selectedFile;
+  final _picker = ImagePicker();
+  bool _isTakingPhoto = false;
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -37,24 +39,54 @@ class _UploadReceiptPageState extends State<UploadReceiptPage> {
     );
   }
 
-  Future<void> _pickReceipt() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['jpg', 'jpeg', 'png'],
-    );
+  Future<void> _takePhotoAndScan() async {
+    if (_isTakingPhoto) return;
+    setState(() => _isTakingPhoto = true);
 
-    if (!mounted) return;
-    if (result == null || result.files.isEmpty) return;
-    final file = result.files.single;
-    if (file.size > 10 * 1024 * 1024) {
-      _showMessage(AppLocalizations.of(context)!.maxFileSize);
-      return;
+    try {
+      final XFile? photo = await _picker.pickImage(
+        source: ImageSource.camera,
+        maxWidth: 1280,
+        maxHeight: 1280,
+        imageQuality: 75,
+      );
+
+      if (!mounted) return;
+      if (photo == null) {
+        setState(() => _isTakingPhoto = false);
+        return;
+      }
+
+      final file = File(photo.path);
+      final size = await file.length();
+
+      if (!mounted) return;
+      if (size > 10 * 1024 * 1024) {
+        _showMessage(AppLocalizations.of(context)!.maxFileSize);
+        try {
+          await file.delete();
+        } catch (_) {}
+        setState(() => _isTakingPhoto = false);
+        return;
+      }
+
+      setState(() => _isTakingPhoto = false);
+
+      // Langsung scan otomatis setelah foto diambil
+      HapticFeedback.mediumImpact();
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => AnalysisProgressPage(
+            photoPath: file.path,
+            currentIndex: widget.currentIndex,
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      _showMessage(AppLocalizations.of(context)!.cameraUnavailable);
+      setState(() => _isTakingPhoto = false);
     }
-    if (file.path == null) {
-      _showMessage('Foto tidak dapat dibuka di perangkat ini.');
-      return;
-    }
-    setState(() => _selectedFile = file);
   }
 
   @override
@@ -88,21 +120,14 @@ class _UploadReceiptPageState extends State<UploadReceiptPage> {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 2, 18, 12),
-              child: _UploadProgress(
-                uploadLabel: l10n.upload,
-                reviewLabel: l10n.review,
-              ),
-            ),
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                padding: const EdgeInsets.fromLTRB(18, 6, 18, 16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      l10n.uploadReceiptFile,
+                      l10n.captureReceiptTitle,
                       style: AppTextStyles.sectionTitle.copyWith(
                         color: context.colors.deepGreen,
                         fontSize: 20,
@@ -110,115 +135,35 @@ class _UploadReceiptPageState extends State<UploadReceiptPage> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      l10n.receiptUploadInstructions,
+                      'Foto struk lewat kamera, lalu AI otomatis membaca dan menguraikan datanya.',
                       style: AppTextStyles.footnote.copyWith(
                         color: context.colors.mutedText,
                         fontSize: 11,
                       ),
                     ),
-                    const SizedBox(height: 15),
-                    _UploadDropZone(
-                      onTap: () {
+                    const SizedBox(height: 18),
+                    _CameraCaptureZone(
+                      isTakingPhoto: _isTakingPhoto,
+                      onCapture: () {
                         HapticFeedback.lightImpact();
-                        _pickReceipt();
+                        _takePhotoAndScan();
                       },
                     ),
-                    const SizedBox(height: 17),
-                    Text(
-                      l10n.selectedFile,
-                      style: AppTextStyles.fieldLabel.copyWith(
-                        color: context.colors.deepGreen,
-                        fontSize: 11,
+                    const SizedBox(height: 18),
+                    const _PhotoTip(),
+                    const SizedBox(height: 12),
+                    Center(
+                      child: Text(
+                        l10n.photoNotSavedNotice,
+                        textAlign: TextAlign.center,
+                        style: AppTextStyles.footnote.copyWith(
+                          color: context.colors.mutedText,
+                          fontSize: 10,
+                        ),
                       ),
                     ),
-                    if (_selectedFile != null) ...[
-                      const SizedBox(height: 8),
-                      _SelectedFileTile(
-                        file: _selectedFile!,
-                        onRemove: () => setState(() => _selectedFile = null),
-                      ),
-                    ] else ...[
-                      const SizedBox(height: 8),
-                      Container(
-                        width: double.infinity,
-                        height: 60,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: context.colors.surface,
-                          border: Border.all(color: context.colors.border),
-                          borderRadius:
-                              BorderRadius.circular(AppSpacing.radiusMd),
-                        ),
-                        child: Text(
-                          l10n.noFileSelected,
-                          style: AppTextStyles.footnote.copyWith(
-                            color: context.colors.mutedText,
-                          ),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 16),
-                    const _PhotoTip(),
                   ],
                 ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 6, 18, 20),
-              child: Column(
-                children: [
-                  SizedBox(
-                    width: double.infinity,
-                    height: 44,
-                    child: ElevatedButton(
-                      key: const Key('btn_start_receipt_analysis'),
-                      onPressed: _selectedFile != null
-                          ? () {
-                              HapticFeedback.mediumImpact();
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => AnalysisProgressPage(
-                                    file: _selectedFile!,
-                                    currentIndex: widget.currentIndex,
-                                  ),
-                                ),
-                              );
-                            }
-                          : null,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: context.colors.primary,
-                        disabledBackgroundColor: context.colors.disabledSurface,
-                        foregroundColor:
-                            Theme.of(context).colorScheme.onPrimary,
-                        textStyle: AppTextStyles.primaryButton.copyWith(
-                          fontSize: 13,
-                        ),
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(AppSpacing.radiusMd),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(l10n.startAiAnalysis),
-                          const SizedBox(width: 8),
-                          const Icon(Icons.document_scanner_outlined, size: 16),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    l10n.fileProcessingNotice,
-                    textAlign: TextAlign.center,
-                    style: AppTextStyles.footnote.copyWith(
-                      color: context.colors.mutedText,
-                      fontSize: 9,
-                    ),
-                  ),
-                ],
               ),
             ),
           ],
@@ -229,103 +174,14 @@ class _UploadReceiptPageState extends State<UploadReceiptPage> {
   }
 }
 
-class _UploadProgress extends StatelessWidget {
-  final String uploadLabel;
-  final String reviewLabel;
+class _CameraCaptureZone extends StatelessWidget {
+  final bool isTakingPhoto;
+  final VoidCallback onCapture;
 
-  const _UploadProgress({
-    required this.uploadLabel,
-    required this.reviewLabel,
+  const _CameraCaptureZone({
+    required this.isTakingPhoto,
+    required this.onCapture,
   });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: _ProgressStep(
-            number: '1',
-            label: uploadLabel,
-            isActive: true,
-          ),
-        ),
-        const SizedBox(width: 20),
-        Expanded(
-          child: _ProgressStep(
-            number: '2',
-            label: reviewLabel,
-            isActive: false,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ProgressStep extends StatelessWidget {
-  final String number;
-  final String label;
-  final bool isActive;
-
-  const _ProgressStep({
-    required this.number,
-    required this.label,
-    required this.isActive,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    final foreground =
-        isActive ? Theme.of(context).colorScheme.onPrimary : colors.secondary;
-    return Container(
-      height: 28,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(
-        color: isActive ? colors.primary : colors.softSurface,
-        border: Border.all(
-          color: isActive ? colors.primary : colors.border,
-        ),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 15,
-            height: 15,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: isActive ? colors.surface : colors.primary,
-              shape: BoxShape.circle,
-            ),
-            child: Text(
-              number,
-              style: AppTextStyles.billMeta.copyWith(
-                color: isActive ? colors.primary : colors.surface,
-                fontSize: 9,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: AppTextStyles.billMeta.copyWith(
-              color: foreground,
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _UploadDropZone extends StatelessWidget {
-  final VoidCallback onTap;
-
-  const _UploadDropZone({required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -336,50 +192,51 @@ class _UploadDropZone extends StatelessWidget {
         color: context.colors.softSurface,
         borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
         child: InkWell(
-          onTap: onTap,
+          key: const Key('btn_open_camera_scan'),
+          onTap: isTakingPhoto ? null : onCapture,
           borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
           child: SizedBox(
             width: double.infinity,
-            height: 180,
+            height: 220,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Container(
-                  width: 54,
-                  height: 54,
+                  width: 64,
+                  height: 64,
                   decoration: BoxDecoration(
                     color: context.colors.billHighlight,
                     shape: BoxShape.circle,
                   ),
-                  child: Icon(
-                    Icons.cloud_upload_outlined,
-                    size: 32,
-                    color: context.colors.primaryText,
-                  ),
+                  child: isTakingPhoto
+                      ? Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: context.colors.primaryText,
+                          ),
+                        )
+                      : Icon(
+                          Icons.camera_alt_rounded,
+                          size: 34,
+                          color: context.colors.primaryText,
+                        ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
                 Text(
-                  l10n.tapToUploadReceipt,
+                  isTakingPhoto ? l10n.openingCamera : l10n.tapToOpenCamera,
                   style: AppTextStyles.fieldLabel.copyWith(
                     color: context.colors.deepGreen,
-                    fontSize: 12,
+                    fontSize: 14,
                   ),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  l10n.supportedReceiptFormats,
+                  'Habis foto langsung scan otomatis',
                   style: AppTextStyles.footnote.copyWith(
                     color: context.colors.mutedText,
-                    fontSize: 10,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                Text(
-                  l10n.maxFileSize,
-                  style: AppTextStyles.footnote.copyWith(
-                    color: context.colors.mutedText,
-                    fontSize: 9,
+                    fontSize: 11,
                   ),
                   textAlign: TextAlign.center,
                 ),
@@ -387,92 +244,6 @@ class _UploadDropZone extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _SelectedFileTile extends StatelessWidget {
-  final PlatformFile file;
-  final VoidCallback onRemove;
-
-  const _SelectedFileTile({
-    required this.file,
-    required this.onRemove,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    final locale = Localizations.localeOf(context).toString();
-    final size = file.size;
-    final colors = context.colors;
-    return Container(
-      height: 61,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        border: Border.all(color: colors.border),
-        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 37,
-            height: 40,
-            decoration: BoxDecoration(
-              color: colors.softSurface,
-              borderRadius: BorderRadius.circular(AppSpacing.radiusXs),
-            ),
-            child: Icon(
-              Icons.description_outlined,
-              color: colors.primaryText,
-              size: 25,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  file.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyles.fieldLabel.copyWith(
-                    color: colors.deepGreen,
-                    fontSize: 11,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  l10n.receiptFileSize(
-                    NumberFormat.decimalPattern(locale)
-                        .format(size / (1024 * 1024)),
-                  ),
-                  style: AppTextStyles.footnote.copyWith(
-                    color: colors.mutedText,
-                    fontSize: 9,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            key: const Key('btn_remove_receipt_file'),
-            onPressed: onRemove,
-            tooltip: l10n.removeFile,
-            constraints: const BoxConstraints.tightFor(width: 30, height: 30),
-            padding: EdgeInsets.zero,
-            style: IconButton.styleFrom(
-              foregroundColor: colors.mutedText,
-              side: BorderSide(color: colors.border),
-              shape: const CircleBorder(),
-            ),
-            icon: const Icon(Icons.close_rounded, size: 16),
-          ),
-        ],
       ),
     );
   }

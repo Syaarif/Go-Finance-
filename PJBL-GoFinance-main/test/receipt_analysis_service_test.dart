@@ -49,4 +49,71 @@ TANGGAL 20/11/2026
       );
     });
   });
+
+  group('ReceiptAnalysisService.parseGeminiJson', () {
+    test('parses valid Gemini JSON including markdown code fence', () {
+      final result = ReceiptAnalysisService.parseGeminiJson('''
+```json
+{
+  "merchant": "PLN Pascabayar",
+  "amount": 245000,
+  "date": "2026-11-25",
+  "category": "tagihan",
+  "type": "pengeluaran",
+  "summary": "Tagihan listrik bulan November"
+}
+```
+''');
+
+      expect(result.merchant, 'PLN Pascabayar');
+      expect(result.amount, 245000);
+      expect(result.date, DateTime(2026, 11, 25));
+      expect(result.category, TransactionCategory.tagihan);
+      expect(result.type, TransactionType.pengeluaran);
+      expect(result.summary, 'Tagihan listrik bulan November');
+    });
+
+    test('parses items with product names and per-item categories', () {
+      final result = ReceiptAnalysisService.parseGeminiJson('''
+{
+  "merchant": "Alfamart",
+  "amount": 42000,
+  "date": "2026-11-26",
+  "category": "belanja",
+  "items": [
+    {"name": "Kopi Susu", "qty": 2, "price": 24000, "category": "makananMinuman"},
+    {"name": "Sabun Mandi", "qty": 1, "price": 18000, "category": "belanja"}
+  ]
+}
+''');
+
+      expect(result.type, TransactionType.pengeluaran);
+      expect(result.items.length, 2);
+      expect(result.items[0].name, 'Kopi Susu');
+      expect(result.items[0].qty, 2);
+      expect(result.items[0].category, TransactionCategory.makananMinuman);
+      expect(result.items[1].name, 'Sabun Mandi');
+      expect(result.items[1].category, TransactionCategory.belanja);
+    });
+
+    test('extractResponseText ignores thinking parts and returns final JSON text', () {
+      final extracted = ReceiptAnalysisService.extractResponseText({
+        'candidates': [
+          {
+            'content': {
+              'parts': [
+                {'thought': true, 'text': 'Internal reasoning...'},
+                {'text': '{"merchant":"Alfamart","amount":12000,"date":"2026-11-26","category":"belanja","type":"pengeluaran"}'},
+              ],
+            },
+          },
+        ],
+      });
+
+      expect(extracted, isNotNull);
+      final parsed = ReceiptAnalysisService.parseGeminiJson(extracted!);
+      expect(parsed.merchant, 'Alfamart');
+      expect(parsed.amount, 12000);
+    });
+  });
 }

@@ -253,15 +253,23 @@
     }
   },
   "payNow": "Pay now",
-  "markBillDoneTitle": "Mark as completed?",
-  "markBillDoneConfirmation": "Mark \"{billName}\" bill (Rp {amount}) as completed? It will be removed from the list and its reminders will be canceled.",
+  "markBillDoneTitle": "Pay Bill?",
+  "markBillDoneConfirmation": "Pay \"{billName}\" bill of Rp {amount}? Your active balance will be reduced, an expense transaction will be recorded, and reminders will be canceled.",
   "@markBillDoneConfirmation": {
     "placeholders": {
       "billName": {},
       "amount": {}
     }
   },
-  "markDone": "Mark as completed",
+  "markDone": "Pay Now",
+  "billPaidSuccess": "Paid {billName} (-Rp {amount})",
+  "@billPaidSuccess": {
+    "placeholders": {
+      "billName": {},
+      "amount": {}
+    }
+  },
+  "undoAction": "Undo",
   "overdueDays": "{days} days overdue",
   "@overdueDays": {
     "placeholders": {
@@ -559,5 +567,17 @@
     "placeholders": {
       "merchant": {}
     }
-  }
+  },
+  "scanReceiptStep": "Capture",
+  "captureReceiptTitle": "Capture your receipt",
+  "captureReceiptSubtitle": "Point the camera at your receipt and make sure the text is clearly readable.",
+  "capturedPhoto": "Captured photo",
+  "noPhotoCaptured": "No photo captured yet",
+  "tapToOpenCamera": "Tap to Open Camera",
+  "openingCamera": "Opening camera...",
+  "cameraReceiptHint": "Take a photo directly, supports JPG/PNG",
+  "retakePhoto": "Retake",
+  "photoReadyForScan": "Ready to scan",
+  "photoNotSavedNotice": "The photo is only processed temporarily and is not stored on any server.",
+  "cameraUnavailable": "Camera is not available on this device."
 }

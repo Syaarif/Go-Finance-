@@ -8,8 +8,8 @@ import 'package:go_finance/features/bills/models/bill.dart';
 import 'package:go_finance/l10n/generated/app_localizations.dart';
 
 /// Kartu item pada daftar "Tagihan Mendatang".
-/// Tombol menggunakan teks sesuai desain ("Bayar sekarang") yang berfungsi
-/// sebagai penanda "Tandai selesai" (tanpa logika transaksi/pembayaran).
+/// Tombol "Bayar sekarang" mengonfirmasi pembayaran tagihan, menandainya selesai,
+/// serta mencatat transaksi pengeluaran yang mengurangi saldo aktif.
 class BillCard extends StatelessWidget {
   final Bill bill;
   final DateTime referenceDate;
@@ -36,7 +36,7 @@ class BillCard extends StatelessWidget {
       bill.amount,
     );
     final formattedDue = DateFormat('d MMM', locale).format(bill.dueDate);
-    final billName = _localizedBillName(l10n);
+    final billName = localizedNameFor(bill, l10n);
     final daysRemaining = bill.daysRemainingFrom(referenceDate);
     final remainingText = daysRemaining < 0
         ? l10n.overdueDays(daysRemaining.abs())
@@ -227,7 +227,7 @@ class BillCard extends StatelessWidget {
     }
   }
 
-  String _localizedBillName(AppLocalizations l10n) {
+  static String localizedNameFor(Bill bill, AppLocalizations l10n) {
     switch (bill.id) {
       case 'bill_internet_rumah':
         return l10n.homeInternetBill;

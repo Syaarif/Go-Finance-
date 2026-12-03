@@ -121,4 +121,197 @@ class AwsApiService {
       throw Exception('Aksi gagal (${res.statusCode}): ${res.body}');
     }
   }
+
+  // ==================== SOCIAL, CHAT, SHARED SAVINGS & LOANS ====================
+
+  Future<List<dynamic>> searchUsers(String query) async {
+    final uri = Uri.parse('${AwsConfig.apiBaseUrl}/users/search')
+        .replace(queryParameters: {'q': query.trim()});
+    final res = await http.get(uri, headers: await _authHeaders());
+    if (res.statusCode == 200) {
+      final decoded = jsonDecode(res.body);
+      return List<dynamic>.from(decoded['data'] ?? []);
+    }
+    throw Exception('Gagal mencari pengguna (${res.statusCode}): ${res.body}');
+  }
+
+  Future<List<dynamic>> getFriends() async {
+    final res = await http.get(
+      Uri.parse('${AwsConfig.apiBaseUrl}/friends'),
+      headers: await _authHeaders(),
+    );
+    if (res.statusCode == 200) {
+      final decoded = jsonDecode(res.body);
+      return List<dynamic>.from(decoded['data'] ?? []);
+    }
+    throw Exception('Gagal memuat daftar teman (${res.statusCode}): ${res.body}');
+  }
+
+  Future<List<dynamic>> getFriendRequests() async {
+    final res = await http.get(
+      Uri.parse('${AwsConfig.apiBaseUrl}/friends/requests'),
+      headers: await _authHeaders(),
+    );
+    if (res.statusCode == 200) {
+      final decoded = jsonDecode(res.body);
+      return List<dynamic>.from(decoded['data'] ?? []);
+    }
+    throw Exception('Gagal memuat permintaan teman (${res.statusCode}): ${res.body}');
+  }
+
+  Future<void> sendFriendRequest(String targetUserId) async {
+    final res = await http.post(
+      Uri.parse('${AwsConfig.apiBaseUrl}/friends/request'),
+      headers: await _authHeaders(),
+      body: jsonEncode({'target_user_id': targetUserId}),
+    );
+    if (res.statusCode != 201 && res.statusCode != 200) {
+      throw Exception('Gagal mengirim permintaan (${res.statusCode}): ${res.body}');
+    }
+  }
+
+  Future<void> respondFriendRequest({
+    required String requestId,
+    required bool accept,
+  }) async {
+    final res = await http.post(
+      Uri.parse('${AwsConfig.apiBaseUrl}/friends/respond'),
+      headers: await _authHeaders(),
+      body: jsonEncode({'request_id': requestId, 'accept': accept}),
+    );
+    if (res.statusCode != 200) {
+      throw Exception('Gagal memproses permintaan (${res.statusCode}): ${res.body}');
+    }
+  }
+
+  Future<List<dynamic>> getChatMessages(String friendId) async {
+    final res = await http.get(
+      Uri.parse('${AwsConfig.apiBaseUrl}/chats/${Uri.encodeComponent(friendId)}'),
+      headers: await _authHeaders(),
+    );
+    if (res.statusCode == 200) {
+      final decoded = jsonDecode(res.body);
+      return List<dynamic>.from(decoded['data'] ?? []);
+    }
+    throw Exception('Gagal memuat chat (${res.statusCode}): ${res.body}');
+  }
+
+  Future<void> sendChatMessage({
+    required String friendId,
+    required String message,
+    String messageType = 'text',
+    Map<String, dynamic>? metadata,
+  }) async {
+    final res = await http.post(
+      Uri.parse('${AwsConfig.apiBaseUrl}/chats/${Uri.encodeComponent(friendId)}'),
+      headers: await _authHeaders(),
+      body: jsonEncode({
+        'message': message,
+        'message_type': messageType,
+        if (metadata != null) 'metadata': metadata,
+      }),
+    );
+    if (res.statusCode != 201 && res.statusCode != 200) {
+      throw Exception('Gagal mengirim pesan (${res.statusCode}): ${res.body}');
+    }
+  }
+
+  Future<List<dynamic>> getSharedSavings() async {
+    final res = await http.get(
+      Uri.parse('${AwsConfig.apiBaseUrl}/shared-savings'),
+      headers: await _authHeaders(),
+    );
+    if (res.statusCode == 200) {
+      final decoded = jsonDecode(res.body);
+      return List<dynamic>.from(decoded['data'] ?? []);
+    }
+    throw Exception('Gagal memuat tabungan bersama (${res.statusCode}): ${res.body}');
+  }
+
+  Future<void> createSharedSaving({
+    required String title,
+    required double targetAmount,
+    required String targetDate,
+    required String friendUserId,
+  }) async {
+    final res = await http.post(
+      Uri.parse('${AwsConfig.apiBaseUrl}/shared-savings'),
+      headers: await _authHeaders(),
+      body: jsonEncode({
+        'title': title,
+        'target_amount': targetAmount,
+        'target_date': targetDate,
+        'friend_user_id': friendUserId,
+      }),
+    );
+    if (res.statusCode != 201 && res.statusCode != 200) {
+      throw Exception('Gagal membuat tabungan bersama (${res.statusCode}): ${res.body}');
+    }
+  }
+
+  Future<void> contributeSharedSaving({
+    required String savingId,
+    required double amount,
+    String? note,
+  }) async {
+    final res = await http.post(
+      Uri.parse('${AwsConfig.apiBaseUrl}/shared-savings/$savingId/contribute'),
+      headers: await _authHeaders(),
+      body: jsonEncode({
+        'amount': amount,
+        if (note != null) 'note': note,
+      }),
+    );
+    if (res.statusCode != 200 && res.statusCode != 201) {
+      throw Exception('Gagal setor tabungan bersama (${res.statusCode}): ${res.body}');
+    }
+  }
+
+  Future<List<dynamic>> getPeerLoans() async {
+    final res = await http.get(
+      Uri.parse('${AwsConfig.apiBaseUrl}/loans'),
+      headers: await _authHeaders(),
+    );
+    if (res.statusCode == 200) {
+      final decoded = jsonDecode(res.body);
+      return List<dynamic>.from(decoded['data'] ?? []);
+    }
+    throw Exception('Gagal memuat pinjaman teman (${res.statusCode}): ${res.body}');
+  }
+
+  Future<JsonMap> createPeerLoan({
+    required String borrowerUserId,
+    required double amount,
+    required int agreedDays,
+    String note = '',
+  }) async {
+    final res = await http.post(
+      Uri.parse('${AwsConfig.apiBaseUrl}/loans'),
+      headers: await _authHeaders(),
+      body: jsonEncode({
+        'borrower_user_id': borrowerUserId,
+        'amount': amount,
+        'agreed_days': agreedDays,
+        'note': note,
+      }),
+    );
+    if (res.statusCode == 201 || res.statusCode == 200) {
+      return Map<String, dynamic>.from(jsonDecode(res.body));
+    }
+    throw Exception('Gagal membuat pinjaman (${res.statusCode}): ${res.body}');
+  }
+
+  Future<void> payPeerLoan({
+    required String loanId,
+    required String referralCode,
+  }) async {
+    final res = await http.post(
+      Uri.parse('${AwsConfig.apiBaseUrl}/loans/$loanId/pay'),
+      headers: await _authHeaders(),
+      body: jsonEncode({'referral_code': referralCode.trim()}),
+    );
+    if (res.statusCode != 200) {
+      throw Exception('Verifikasi kode referral gagal (${res.statusCode}): ${res.body}');
+    }
+  }
 }

@@ -114,7 +114,26 @@ class _TransactionsViewState extends State<_TransactionsView>
       ),
     )
         .then((tx) {
-      if (tx != null) provider.addTransaction(tx);
+      if (tx != null) {
+        provider.addTransaction(tx);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('${tx.title} berhasil dicatat.'),
+              backgroundColor: context.colors.primary,
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 6),
+              action: SnackBarAction(
+                label: 'Urungkan',
+                textColor: Colors.white,
+                onPressed: () {
+                  provider.undoTransaction(tx);
+                },
+              ),
+            ),
+          );
+        }
+      }
     });
   }
 
@@ -182,6 +201,7 @@ class _StickyHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final provider = context.watch<TransactionProvider>();
     return AnimatedContainer(
       duration: const Duration(milliseconds: 200),
       decoration: BoxDecoration(
@@ -222,6 +242,33 @@ class _StickyHeader extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: AppSpacing.sm),
+                  if (provider.canUndoLastTransaction) ...[
+                    RoundedSquareIcon(
+                      icon: Icons.undo_rounded,
+                      backgroundColor: context.colors.softSurface,
+                      iconColor: context.colors.primaryText,
+                      size: 40,
+                      iconSize: 20,
+                      borderRadius: AppSpacing.radiusSm,
+                      tooltip: 'Urungkan pencatatan terakhir',
+                      onTap: () {
+                        HapticFeedback.mediumImpact();
+                        final undone = provider.undoLastTransaction();
+                        if (undone != null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Pencatatan "${undone.title}" dibatalkan.',
+                              ),
+                              backgroundColor: context.colors.primary,
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                      },
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                  ],
                   _AddButton(onTap: onAddTap),
                   const SizedBox(width: AppSpacing.sm),
                   const ProfileAction(),
@@ -655,6 +702,7 @@ class _TransactionTileState extends State<_TransactionTile>
     showModalBottomSheet(
       context: ctx,
       backgroundColor: context.colors.canvas.withValues(alpha: 0),
+      isScrollControlled: true,
       builder: (_) => _TransactionDetailSheet(tx: widget.tx),
     );
   }
@@ -667,7 +715,57 @@ class _TransactionTileState extends State<_TransactionTile>
         tx.isIncome ? context.colors.primaryText : context.colors.negative;
     final amountPrefix = tx.isIncome ? '+' : '−';
 
-    return GestureDetector(
+    return Dismissible(
+      key: ValueKey('tx_${tx.id}'),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        decoration: BoxDecoration(
+          color: context.colors.negative.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.delete_outline_rounded,
+              color: context.colors.negative,
+              size: 20,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              'Hapus',
+              style: TextStyle(
+                color: context.colors.negative,
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+      ),
+      onDismissed: (_) {
+        HapticFeedback.mediumImpact();
+        final provider = context.read<TransactionProvider>();
+        provider.undoTransaction(tx);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Transaksi "${tx.title}" dihapus.'),
+            backgroundColor: context.colors.primary,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 5),
+            action: SnackBarAction(
+              label: 'Urungkan',
+              textColor: Colors.white,
+              onPressed: () {
+                provider.addTransaction(tx);
+              },
+            ),
+          ),
+        );
+      },
+      child: GestureDetector(
       onTapDown: (_) => _pressCtrl.reverse(),
       onTapUp: (_) {
         _pressCtrl.forward();
@@ -743,6 +841,7 @@ class _TransactionTileState extends State<_TransactionTile>
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -774,9 +873,10 @@ class _TransactionDetailSheet extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppSpacing.radiusSheet),
       ),
       padding: const EdgeInsets.all(AppSpacing.xxl),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
           // Handle
           Container(
             width: 40,
@@ -827,25 +927,80 @@ class _TransactionDetailSheet extends StatelessWidget {
           if (tx.note != null && tx.note!.isNotEmpty)
             _DetailRow(label: l10n.optionalNote, value: tx.note!),
           const SizedBox(height: AppSpacing.xl),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: () => Navigator.pop(context),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: context.colors.primary,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    HapticFeedback.mediumImpact();
+                    final provider = context.read<TransactionProvider>();
+                    final ok = provider.undoTransaction(tx);
+                    Navigator.pop(context);
+                    if (ok) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Transaksi "${tx.title}" dihapus & saldo dikembalikan.',
+                          ),
+                          backgroundColor: context.colors.primary,
+                          behavior: SnackBarBehavior.floating,
+                          duration: const Duration(seconds: 5),
+                          action: SnackBarAction(
+                            label: 'Urungkan',
+                            textColor: Colors.white,
+                            onPressed: () {
+                              provider.addTransaction(tx);
+                            },
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  icon: Icon(
+                    Icons.delete_outline_rounded,
+                    size: 18,
+                    color: context.colors.negative,
+                  ),
+                  label: Text(
+                    'Hapus',
+                    style: TextStyle(
+                      color: context.colors.negative,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: context.colors.negative),
+                    shape: RoundedRectangleBorder(
+                      borderRadius:
+                          BorderRadius.circular(AppSpacing.radiusCard),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
                 ),
-                padding: const EdgeInsets.symmetric(vertical: 14),
               ),
-              child: Text(
-                l10n.close,
-                style:
-                    AppTextStyles.primaryButton.copyWith(color: Colors.white),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(context),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: context.colors.primary,
+                    shape: RoundedRectangleBorder(
+                      borderRadius:
+                          BorderRadius.circular(AppSpacing.radiusCard),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                  child: Text(
+                    l10n.close,
+                    style:
+                        AppTextStyles.primaryButton.copyWith(color: Colors.white),
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -536,15 +536,23 @@ class AppLocalizationsId extends AppLocalizations {
   String get payNow => 'Bayar sekarang';
 
   @override
-  String get markBillDoneTitle => 'Tandai Selesai?';
+  String get markBillDoneTitle => 'Bayar Tagihan?';
 
   @override
   String markBillDoneConfirmation(Object billName, Object amount) {
-    return 'Tandai tagihan \"$billName\" (Rp $amount) sebagai selesai? Tagihan akan dihapus dari daftar dan pengingat dibatalkan.';
+    return 'Bayar tagihan \"$billName\" sebesar Rp $amount? Saldo aktif akan berkurang, transaksi pengeluaran akan dicatat, dan pengingat dibatalkan.';
   }
 
   @override
-  String get markDone => 'Tandai Selesai';
+  String get markDone => 'Bayar Sekarang';
+
+  @override
+  String billPaidSuccess(Object billName, Object amount) {
+    return 'Tagihan $billName dibayar (-Rp $amount)';
+  }
+
+  @override
+  String get undoAction => 'Urungkan';
 
   @override
   String overdueDays(int days) {
@@ -1109,4 +1117,43 @@ class AppLocalizationsId extends AppLocalizations {
   String receiptTransactionSaved(Object merchant) {
     return 'Transaksi $merchant berhasil disimpan.';
   }
+
+  @override
+  String get scanReceiptStep => 'Foto Struk';
+
+  @override
+  String get captureReceiptTitle => 'Foto struk belanja';
+
+  @override
+  String get captureReceiptSubtitle =>
+      'Arahkan kamera ke struk dan pastikan tulisan terbaca jelas.';
+
+  @override
+  String get capturedPhoto => 'Foto struk';
+
+  @override
+  String get noPhotoCaptured => 'Belum ada foto struk';
+
+  @override
+  String get tapToOpenCamera => 'Ketuk untuk Buka Kamera';
+
+  @override
+  String get openingCamera => 'Membuka kamera...';
+
+  @override
+  String get cameraReceiptHint =>
+      'Foto langsung dari kamera, mendukung JPG/PNG';
+
+  @override
+  String get retakePhoto => 'Foto ulang';
+
+  @override
+  String get photoReadyForScan => 'Siap dipindai';
+
+  @override
+  String get photoNotSavedNotice =>
+      'Foto hanya diproses sementara dan tidak disimpan di server.';
+
+  @override
+  String get cameraUnavailable => 'Kamera tidak tersedia di perangkat ini.';
 }

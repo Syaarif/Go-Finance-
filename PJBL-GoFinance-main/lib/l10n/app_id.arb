@@ -253,15 +253,23 @@
     }
   },
   "payNow": "Bayar sekarang",
-  "markBillDoneTitle": "Tandai Selesai?",
-  "markBillDoneConfirmation": "Tandai tagihan \"{billName}\" (Rp {amount}) sebagai selesai? Tagihan akan dihapus dari daftar dan pengingat dibatalkan.",
+  "markBillDoneTitle": "Bayar Tagihan?",
+  "markBillDoneConfirmation": "Bayar tagihan \"{billName}\" sebesar Rp {amount}? Saldo aktif akan berkurang, transaksi pengeluaran akan dicatat, dan pengingat dibatalkan.",
   "@markBillDoneConfirmation": {
     "placeholders": {
       "billName": {},
       "amount": {}
     }
   },
-  "markDone": "Tandai Selesai",
+  "markDone": "Bayar Sekarang",
+  "billPaidSuccess": "Tagihan {billName} dibayar (-Rp {amount})",
+  "@billPaidSuccess": {
+    "placeholders": {
+      "billName": {},
+      "amount": {}
+    }
+  },
+  "undoAction": "Urungkan",
   "overdueDays": "Terlambat {days} hari",
   "@overdueDays": {
     "placeholders": {
@@ -559,5 +567,17 @@
     "placeholders": {
       "merchant": {}
     }
-  }
+  },
+  "scanReceiptStep": "Foto Struk",
+  "captureReceiptTitle": "Foto struk belanja",
+  "captureReceiptSubtitle": "Arahkan kamera ke struk dan pastikan tulisan terbaca jelas.",
+  "capturedPhoto": "Foto struk",
+  "noPhotoCaptured": "Belum ada foto struk",
+  "tapToOpenCamera": "Ketuk untuk Buka Kamera",
+  "openingCamera": "Membuka kamera...",
+  "cameraReceiptHint": "Foto langsung dari kamera, mendukung JPG/PNG",
+  "retakePhoto": "Foto ulang",
+  "photoReadyForScan": "Siap dipindai",
+  "photoNotSavedNotice": "Foto hanya diproses sementara dan tidak disimpan di server.",
+  "cameraUnavailable": "Kamera tidak tersedia di perangkat ini."
 }

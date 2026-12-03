@@ -537,15 +537,23 @@ class AppLocalizationsEn extends AppLocalizations {
   String get payNow => 'Pay now';
 
   @override
-  String get markBillDoneTitle => 'Mark as completed?';
+  String get markBillDoneTitle => 'Pay Bill?';
 
   @override
   String markBillDoneConfirmation(Object billName, Object amount) {
-    return 'Mark \"$billName\" bill (Rp $amount) as completed? It will be removed from the list and its reminders will be canceled.';
+    return 'Pay \"$billName\" bill of Rp $amount? Your active balance will be reduced, an expense transaction will be recorded, and reminders will be canceled.';
   }
 
   @override
-  String get markDone => 'Mark as completed';
+  String get markDone => 'Pay Now';
+
+  @override
+  String billPaidSuccess(Object billName, Object amount) {
+    return 'Paid $billName (-Rp $amount)';
+  }
+
+  @override
+  String get undoAction => 'Undo';
 
   @override
   String overdueDays(int days) {
@@ -1110,4 +1118,42 @@ class AppLocalizationsEn extends AppLocalizations {
   String receiptTransactionSaved(Object merchant) {
     return 'Transaction $merchant saved successfully.';
   }
+
+  @override
+  String get scanReceiptStep => 'Capture';
+
+  @override
+  String get captureReceiptTitle => 'Capture your receipt';
+
+  @override
+  String get captureReceiptSubtitle =>
+      'Point the camera at your receipt and make sure the text is clearly readable.';
+
+  @override
+  String get capturedPhoto => 'Captured photo';
+
+  @override
+  String get noPhotoCaptured => 'No photo captured yet';
+
+  @override
+  String get tapToOpenCamera => 'Tap to Open Camera';
+
+  @override
+  String get openingCamera => 'Opening camera...';
+
+  @override
+  String get cameraReceiptHint => 'Take a photo directly, supports JPG/PNG';
+
+  @override
+  String get retakePhoto => 'Retake';
+
+  @override
+  String get photoReadyForScan => 'Ready to scan';
+
+  @override
+  String get photoNotSavedNotice =>
+      'The photo is only processed temporarily and is not stored on any server.';
+
+  @override
+  String get cameraUnavailable => 'Camera is not available on this device.';
 }

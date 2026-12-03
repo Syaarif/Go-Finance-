@@ -14,6 +14,8 @@ class TransactionProvider extends ChangeNotifier {
   double _saldoTabungan = 0.0;
   int? _defaultWalletId;
   List<TransactionModel> _all = [];
+  final List<TransactionModel> _undoHistory = [];
+  final Set<String> _cancelledIds = {};
   bool _isLoaded = false;
   bool _isSyncing = false;
   String? _lastSyncError;
@@ -32,6 +34,9 @@ class TransactionProvider extends ChangeNotifier {
   bool get isSyncing => _isSyncing;
   String? get lastSyncError => _lastSyncError;
   List<TransactionModel> get allTransactions => List.unmodifiable(_all);
+  TransactionModel? get lastUndoableTransaction =>
+      _undoHistory.isEmpty ? null : _undoHistory.last;
+  bool get canUndoLastTransaction => _undoHistory.isNotEmpty;
 
   String get searchQuery => _searchQuery;
   TransactionCategory get selectedCategory => _selectedCategory;
@@ -158,6 +163,8 @@ class TransactionProvider extends ChangeNotifier {
     _saldoTabungan = 0.0;
     _defaultWalletId = null;
     _all = [];
+    _undoHistory.clear();
+    _cancelledIds.clear();
     _lastSyncError = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_keySaldoAktif);
@@ -223,6 +230,7 @@ class TransactionProvider extends ChangeNotifier {
   }
 
   Future<void> _pushTransactionToAws(TransactionModel tx) async {
+    if (_cancelledIds.contains(tx.id)) return;
     try {
       if (_defaultWalletId == null) {
         await AwsApiService.instance.getMyProfile();
@@ -275,7 +283,12 @@ class TransactionProvider extends ChangeNotifier {
   }
 
   void addTransaction(TransactionModel tx) {
+    _cancelledIds.remove(tx.id);
     _all = [tx, ..._all];
+    _undoHistory.add(tx);
+    if (_undoHistory.length > 20) {
+      _undoHistory.removeAt(0);
+    }
     if (tx.type == TransactionType.pemasukan) {
       _saldoAktif += tx.amount;
     } else {
@@ -284,6 +297,47 @@ class TransactionProvider extends ChangeNotifier {
     _saveToStorage();
     notifyListeners();
     _pushTransactionToAws(tx);
+  }
+
+  /// Membatalkan/menghapus transaksi yang sudah terlanjur dicatat atau di-scan
+  /// dan mengembalikan saldo aktif ke kondisi semula.
+  bool undoTransaction(TransactionModel tx) {
+    _cancelledIds.add(tx.id);
+    _undoHistory.removeWhere((item) => item.id == tx.id);
+
+    int idx = _all.indexWhere((item) => item.id == tx.id);
+    if (idx == -1) {
+      // Fallback jika id sudah berubah setelah syncFromAws
+      idx = _all.indexWhere(
+        (item) =>
+            item.amount == tx.amount &&
+            item.type == tx.type &&
+            item.title == tx.title &&
+            item.date.year == tx.date.year &&
+            item.date.month == tx.date.month &&
+            item.date.day == tx.date.day,
+      );
+    }
+    if (idx == -1) return false;
+
+    final removed = _all[idx];
+    _all = List<TransactionModel>.from(_all)..removeAt(idx);
+    if (removed.type == TransactionType.pemasukan) {
+      _saldoAktif -= removed.amount;
+    } else {
+      _saldoAktif += removed.amount;
+    }
+    _saveToStorage();
+    notifyListeners();
+    return true;
+  }
+
+  /// Meng-undo pencatatan/scan terakhir yang dilakukan pada sesi ini.
+  TransactionModel? undoLastTransaction() {
+    if (_undoHistory.isEmpty) return null;
+    final last = _undoHistory.removeLast();
+    final ok = undoTransaction(last);
+    return ok ? last : null;
   }
 
   bool setorTabungan(double nominal, {String? catatan}) {

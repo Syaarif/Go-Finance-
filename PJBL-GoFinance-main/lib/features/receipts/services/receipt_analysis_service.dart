@@ -1,12 +1,371 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:http/http.dart' as http;
+import 'package:go_finance/core/services/gemini_config.dart';
 import 'package:go_finance/features/receipts/models/receipt_analysis_model.dart';
 import 'package:go_finance/features/transactions/models/transaction_model.dart';
 
 class ReceiptAnalysisService {
+  static const List<String> _geminiModels = [
+    'gemini-flash-lite-latest',
+    'gemini-3.1-flash-lite',
+    'gemini-3.8-flash',
+  ];
+
+  /// Memindai foto struk menggunakan Gemini Vision API (dengan fallback OCR lokal).
+  /// File foto langsung dihapus dari perangkat setelah selesai diproses
+  /// dan tidak pernah disimpan ke database/AWS.
   Future<ReceiptAnalysisModel> analyze({
+    required String filePath,
+    String? apiKeyOverride,
+  }) async {
+    final file = File(filePath);
+    if (!await file.exists()) {
+      throw const ReceiptAnalysisException('File foto struk tidak ditemukan.');
+    }
+
+    try {
+      late final Uint8List bytes;
+      try {
+        bytes = await file.readAsBytes();
+      } on FileSystemException {
+        throw const ReceiptAnalysisException('File struk tidak dapat dibaca.');
+      }
+
+      final apiKey =
+          (apiKeyOverride != null && apiKeyOverride.trim().isNotEmpty)
+              ? apiKeyOverride.trim()
+              : GeminiConfig.apiKey;
+
+      if (apiKey.isEmpty) {
+        return await analyzeOfflineOcr(filePath: filePath);
+      }
+
+      final lowerPath = filePath.toLowerCase();
+      final mimeType = lowerPath.endsWith('.png') ? 'image/png' : 'image/jpeg';
+      final base64Image = base64Encode(bytes);
+
+      final todayStr = DateTime.now().toIso8601String().split('T').first;
+      final prompt = '''
+Kamu adalah asisten pembaca struk/nota pembayaran berbahasa Indonesia.
+Analisis gambar struk pembayaran ini dan urai seluruh isi pembeliannya. Kembalikan HANYA JSON valid dengan format berikut:
+{
+  "merchant": "Nama toko, penyedia tagihan, atau tempat pembayaran",
+  "amount": 0,
+  "date": "YYYY-MM-DD",
+  "category": "belanja | makananMinuman | tagihan | transportasi | lainnya",
+  "summary": "Ringkasan singkat isi struk, misal: Belanja 3 item di Indomaret",
+  "items": [
+    {
+      "name": "Nama produk atau item tagihan",
+      "qty": 1,
+      "price": 15000,
+      "category": "belanja | makananMinuman | tagihan | transportasi | lainnya"
+    }
+  ]
+}
+
+Aturan:
+- "amount" harus berupa angka murni total pembayaran (tanpa Rp, titik, atau koma pemisah ribuan), misalnya 32500.
+- "date" harus format YYYY-MM-DD. Jika tanggal tidak terbaca atau tidak ada di struk, gunakan "$todayStr".
+- Urai setiap produk/item yang dibeli atau tagihan yang dibayar ke dalam array "items" beserta kategori masing-masing produk.
+- Pilih "category" paling sesuai untuk struk dan setiap item:
+  - "belanja" untuk kebutuhan rumah tangga, minimarket, supermarket, barang retail
+  - "makananMinuman" untuk makanan, minuman, snack, kopi, restoran, kafe
+  - "tagihan" untuk listrik/PLN, air/PDAM, internet/WiFi, pulsa, BPJS, cicilan, pajak/biaya layanan
+  - "transportasi" untuk bensin/SPBU, parkir, tol, ojek online, tiket transportasi
+  - "lainnya" jika tidak masuk kategori di atas
+- Jika gambar bukan struk atau sama sekali tidak terbaca, kembalikan {"error": "Struk tidak terbaca. Pastikan foto fokus dan cukup terang."}.
+''';
+
+      final body = jsonEncode({
+        'contents': [
+          {
+            'parts': [
+              {'text': prompt},
+              {
+                'inline_data': {
+                  'mime_type': mimeType,
+                  'data': base64Image,
+                },
+              },
+            ],
+          },
+        ],
+        'generationConfig': {
+          'temperature': 0.1,
+          'responseMimeType': 'application/json',
+        },
+      });
+
+      ReceiptAnalysisException? lastError;
+
+      for (final model in _geminiModels) {
+        final uri = Uri.parse(
+          'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey',
+        );
+
+        try {
+          debugPrint('[ReceiptScan] Mengirim ke model $model...');
+          final response = await http
+              .post(
+                uri,
+                headers: const {'Content-Type': 'application/json'},
+                body: body,
+              )
+              .timeout(const Duration(seconds: 12));
+
+          if (response.statusCode == 200) {
+            final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+            final rawText = extractResponseText(decoded);
+            if (rawText == null || rawText.isEmpty) {
+              lastError = const ReceiptAnalysisException(
+                'Respon AI kosong. Coba foto ulang struk dengan jelas.',
+              );
+              continue;
+            }
+            return parseGeminiJson(rawText);
+          }
+
+          if (response.statusCode >= 500 || response.statusCode == 429) {
+            debugPrint(
+              '[ReceiptScan] Model $model status ${response.statusCode}, mencoba fallback...',
+            );
+            lastError = ReceiptAnalysisException(
+              'Server AI sedang sibuk (${response.statusCode}).',
+            );
+            continue;
+          }
+
+          String detail = 'Status ${response.statusCode}';
+          try {
+            final errJson = jsonDecode(response.body) as Map<String, dynamic>;
+            final errMsg =
+                (errJson['error'] as Map<String, dynamic>?)?['message'];
+            if (errMsg is String && errMsg.isNotEmpty) {
+              detail = errMsg;
+            }
+          } catch (_) {}
+          lastError = ReceiptAnalysisException(
+            'Gagal memindai via Gemini: $detail',
+          );
+        } on ReceiptAnalysisException catch (e) {
+          lastError = e;
+          // Jika error eksplisit dari Gemini bahwa gambar bukan struk, langsung lempar
+          rethrow;
+        } on TimeoutException {
+          debugPrint('[ReceiptScan] Model $model timeout, mencoba fallback...');
+          lastError = const ReceiptAnalysisException(
+            'Koneksi ke server AI timeout.',
+          );
+          continue;
+        } on SocketException {
+          lastError = const ReceiptAnalysisException(
+            'Tidak ada koneksi internet.',
+          );
+          break;
+        } on http.ClientException {
+          lastError = const ReceiptAnalysisException(
+            'Koneksi ke server Gemini terganggu.',
+          );
+          continue;
+        } catch (e) {
+          lastError = ReceiptAnalysisException('Gagal memproses struk: $e');
+        }
+      }
+
+      // Fallback cepat ke OCR lokal jika semua model Gemini sibuk/timeout/offline
+      try {
+        debugPrint('[ReceiptScan] Fallback ke OCR lokal...');
+        return await analyzeOfflineOcr(filePath: filePath);
+      } catch (_) {
+        throw lastError ??
+            const ReceiptAnalysisException(
+              'Gagal memindai struk. Pastikan foto jelas dan coba lagi.',
+            );
+      }
+    } finally {
+      // Hapus file foto segera setelah selesai diproses agar tidak tersimpan
+      try {
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } catch (_) {}
+    }
+  }
+
+  /// Mengekstrak teks jawaban dari respon Gemini, mengabaikan part thinking.
+  static String? extractResponseText(Map<String, dynamic> decoded) {
+    final candidates = decoded['candidates'] as List<dynamic>?;
+    if (candidates == null || candidates.isEmpty) return null;
+
+    final content =
+        (candidates.first as Map<String, dynamic>)['content']
+            as Map<String, dynamic>?;
+    final parts = content?['parts'] as List<dynamic>?;
+    if (parts == null || parts.isEmpty) return null;
+
+    final nonThoughtTexts = <String>[];
+    for (final rawPart in parts) {
+      if (rawPart is! Map) continue;
+      final part = Map<String, dynamic>.from(rawPart);
+      if (part['thought'] == true) continue;
+      final text = part['text']?.toString().trim();
+      if (text != null && text.isNotEmpty) {
+        nonThoughtTexts.add(text);
+      }
+    }
+
+    if (nonThoughtTexts.isEmpty) return null;
+    return nonThoughtTexts.last;
+  }
+
+  /// Parsing JSON hasil dari Gemini Vision API menjadi [ReceiptAnalysisModel].
+  static ReceiptAnalysisModel parseGeminiJson(String rawText) {
+    var cleaned = rawText.trim();
+    // Hapus markdown code fence jika Gemini menyertakannya
+    final fenceMatch = RegExp(
+      r'```(?:json)?\s*([\s\S]*?)\s*```',
+      caseSensitive: false,
+    ).firstMatch(cleaned);
+    if (fenceMatch != null) {
+      cleaned = fenceMatch.group(1)!.trim();
+    }
+
+    // Jika masih ada teks sebelum/sesudah JSON object, ambil blok {...}
+    if (!cleaned.startsWith('{')) {
+      final start = cleaned.indexOf('{');
+      final end = cleaned.lastIndexOf('}');
+      if (start != -1 && end > start) {
+        cleaned = cleaned.substring(start, end + 1);
+      }
+    }
+
+    late final Map<String, dynamic> json;
+    try {
+      json = Map<String, dynamic>.from(jsonDecode(cleaned) as Map);
+    } catch (_) {
+      throw const ReceiptAnalysisException(
+        'Format hasil AI tidak dikenali. Coba foto ulang struk.',
+      );
+    }
+
+    final errorMessage = json['error']?.toString().trim();
+    if (errorMessage != null && errorMessage.isNotEmpty) {
+      throw ReceiptAnalysisException(errorMessage);
+    }
+
+    final merchant = (json['merchant']?.toString() ?? '').trim();
+    final rawAmount = json['amount'];
+    double? amount;
+    if (rawAmount is num) {
+      amount = rawAmount.toDouble();
+    } else if (rawAmount != null) {
+      amount = _parseAmount(rawAmount.toString());
+    }
+
+    if (merchant.isEmpty || amount == null || amount <= 0) {
+      throw const ReceiptAnalysisException(
+        'Belum berhasil membaca nama toko atau nominal total dari struk. Coba foto ulang lebih jelas.',
+      );
+    }
+
+    final dateStr = (json['date']?.toString() ?? '').trim();
+    final parsedDate = DateTime.tryParse(dateStr) ?? DateTime.now();
+
+    final categoryStr = (json['category']?.toString() ?? '').trim();
+    final category = _parseCategory(categoryStr, merchant);
+
+    final summary = json['summary']?.toString().trim();
+    final items = _parseItems(json['items'], category);
+
+    return ReceiptAnalysisModel(
+      merchant: merchant,
+      amount: amount,
+      date: DateTime(parsedDate.year, parsedDate.month, parsedDate.day),
+      category: category,
+      type: TransactionType.pengeluaran,
+      summary: (summary != null && summary.isNotEmpty) ? summary : null,
+      items: items,
+    );
+  }
+
+  static List<ReceiptItem> _parseItems(
+    dynamic rawItems,
+    TransactionCategory fallbackCategory,
+  ) {
+    if (rawItems is! List) return const [];
+    final items = <ReceiptItem>[];
+    for (final entry in rawItems) {
+      if (entry is! Map) continue;
+      final map = Map<String, dynamic>.from(entry);
+      final name = (map['name']?.toString() ?? '').trim();
+      if (name.isEmpty) continue;
+
+      final qtyRaw = map['qty'];
+      final qty = qtyRaw is num
+          ? (qtyRaw.toInt() > 0 ? qtyRaw.toInt() : 1)
+          : (int.tryParse(qtyRaw?.toString() ?? '') ?? 1);
+
+      final priceRaw = map['price'];
+      double? price;
+      if (priceRaw is num) {
+        price = priceRaw.toDouble();
+      } else if (priceRaw != null) {
+        price = _parseAmount(priceRaw.toString());
+      }
+
+      final catStr = (map['category']?.toString() ?? '').trim();
+      final itemCategory = catStr.isNotEmpty
+          ? _parseCategory(catStr, name)
+          : _inferCategory(name, fallback: fallbackCategory);
+
+      items.add(
+        ReceiptItem(
+          name: name,
+          category: itemCategory,
+          qty: qty > 0 ? qty : 1,
+          price: (price != null && price > 0) ? price : null,
+        ),
+      );
+    }
+    return items;
+  }
+
+  static TransactionCategory _parseCategory(
+    String categoryStr,
+    String merchant,
+  ) {
+    final normalized = categoryStr.toLowerCase();
+    switch (normalized) {
+      case 'belanja':
+        return TransactionCategory.belanja;
+      case 'makananminuman':
+      case 'makanan':
+      case 'makanan_minuman':
+        return TransactionCategory.makananMinuman;
+      case 'tagihan':
+        return TransactionCategory.tagihan;
+      case 'transportasi':
+        return TransactionCategory.transportasi;
+      case 'transfer':
+        return TransactionCategory.transfer;
+      case 'gaji':
+        return TransactionCategory.gaji;
+      case 'lainnya':
+        return TransactionCategory.lainnya;
+      default:
+        return _inferCategory(merchant);
+    }
+  }
+
+  /// Fallback OCR lokal (tetap dipertahankan untuk kompatibilitas unit test).
+  Future<ReceiptAnalysisModel> analyzeOfflineOcr({
     required String filePath,
   }) async {
     final recognizer = TextRecognizer(
@@ -267,13 +626,16 @@ class ReceiptAnalysisService {
     return months[month.toLowerCase()];
   }
 
-  static TransactionCategory _inferCategory(String merchant) {
+  static TransactionCategory _inferCategory(
+    String merchant, {
+    TransactionCategory fallback = TransactionCategory.lainnya,
+  }) {
     final text = merchant.toLowerCase();
     if (RegExp(r'indomaret|alfamart|supermarket|minimarket|toko')
         .hasMatch(text)) {
       return TransactionCategory.belanja;
     }
-    if (RegExp(r'resto|cafe|warung|makan|kopi|bakso|pizza|kfc|burger')
+    if (RegExp(r'resto|cafe|warung|makan|kopi|bakso|pizza|kfc|burger|minum|nasi|mie')
         .hasMatch(text)) {
       return TransactionCategory.makananMinuman;
     }
@@ -285,7 +647,7 @@ class ReceiptAnalysisService {
         .hasMatch(text)) {
       return TransactionCategory.tagihan;
     }
-    return TransactionCategory.lainnya;
+    return fallback;
   }
 }
 

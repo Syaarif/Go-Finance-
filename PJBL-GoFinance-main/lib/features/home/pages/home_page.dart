@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -9,6 +9,10 @@ import 'package:go_finance/core/theme/app_text_styles.dart';
 import 'package:go_finance/core/widgets/bottom_nav_bar.dart';
 import 'package:go_finance/core/widgets/profile_action.dart';
 import 'package:go_finance/core/widgets/rounded_square_icon.dart';
+import 'package:go_finance/features/analytics/pages/ai_analyst_page.dart';
+import 'package:go_finance/features/analytics/services/financial_ai_analyst_service.dart';
+import 'package:go_finance/features/home/pages/cashflow_detail_page.dart';
+import 'package:go_finance/features/home/widgets/professional_cashflow_chart.dart';
 import 'package:go_finance/features/transactions/models/transaction_model.dart';
 import 'package:go_finance/features/transactions/pages/add_transaction_page.dart';
 import 'package:go_finance/features/home/widgets/tabungan_action_sheet.dart';
@@ -27,7 +31,6 @@ class _HomePageState extends State<HomePage>
     with SingleTickerProviderStateMixin {
   late final AnimationController _anim;
   bool _isBalanceVisible = true;
-  int? _selectedChartDayIndex;
   String _userName = 'Pengguna';
 
   @override
@@ -76,8 +79,23 @@ class _HomePageState extends State<HomePage>
         transitionDuration: const Duration(milliseconds: 320),
       ),
     );
-    if (tx != null) {
+    if (tx != null && mounted) {
       provider.addTransaction(tx);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${tx.title} berhasil dicatat.'),
+          backgroundColor: context.colors.primary,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+          action: SnackBarAction(
+            label: 'Urungkan',
+            textColor: Colors.white,
+            onPressed: () {
+              provider.undoTransaction(tx);
+            },
+          ),
+        ),
+      );
     }
   }
 
@@ -89,18 +107,28 @@ class _HomePageState extends State<HomePage>
     AppBottomNav.navigateTo(context, NavTab.transactions);
   }
 
-  void _showAiInsightSheet(List<TransactionModel> transactions) {
+  void _openCashflowDetail({
+    TransactionType? initialTypeFilter,
+    DateTime? focusedDate,
+    int periodDays = 30,
+  }) {
+    HapticFeedback.lightImpact();
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CashflowDetailPage(
+          initialTypeFilter: initialTypeFilter,
+          focusedDate: focusedDate,
+          initialPeriodDays: periodDays,
+        ),
+      ),
+    );
+  }
+
+  void _openAiAnalyst() {
     HapticFeedback.mediumImpact();
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: context.colors.canvas.withValues(alpha: 0),
-      isScrollControlled: true,
-      builder: (ctx) => _AiInsightModal(
-        transactions: transactions,
-        onAction: () {
-          Navigator.pop(ctx);
-          _goToTransactionsTab();
-        },
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const AiAnalystPage(),
       ),
     );
   }
@@ -278,7 +306,7 @@ class _HomePageState extends State<HomePage>
                 ),
                 child: _AiEvaluationCard(
                   transactions: allTransactions,
-                  onTap: () => _showAiInsightSheet(allTransactions),
+                  onTap: _openAiAnalyst,
                 ),
               ),
               const SizedBox(height: AppSpacing.md),
@@ -286,16 +314,9 @@ class _HomePageState extends State<HomePage>
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.pageHorizontal,
                 ),
-                child: _ChartCard(
+                child: ProfessionalCashflowChart(
                   transactions: allTransactions,
-                  selectedDayIndex: _selectedChartDayIndex,
-                  onSelectDay: (idx) {
-                    setState(() {
-                      _selectedChartDayIndex =
-                          _selectedChartDayIndex == idx ? null : idx;
-                    });
-                  },
-                  onDetailTap: _goToTransactionsTab,
+                  onOpenDetail: _openCashflowDetail,
                 ),
               ),
               const SizedBox(height: AppSpacing.md),
@@ -671,12 +692,18 @@ class _AiEvaluationCard extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final locale = Localizations.localeOf(context).toString();
 
-    final double totalExpense = transactions
-        .where((t) => !t.isIncome)
-        .fold(0.0, (sum, t) => sum + t.amount);
+    final report = FinancialAiAnalystService().buildLocalReport(
+      transactions: transactions,
+      periodDays: 30,
+    );
+    final formattedPotential = NumberFormat.currency(
+      locale: locale,
+      symbol: 'Rp ',
+      decimalDigits: 0,
+    ).format(report.projectedTotalMonthlySavings);
     final String summaryText = transactions.isEmpty
-        ? 'Catat transaksi pertamamu untuk analisis otomatis'
-        : 'Total pengeluaran tercatat: ${NumberFormat.currency(locale: locale, symbol: 'Rp ', decimalDigits: 0).format(totalExpense)}';
+        ? 'Catat transaksi pertamamu untuk analisis AI harian'
+        : 'Saran tabung ${report.recommendedSavingRatePercent.toStringAsFixed(0)}% • Potensi hemat $formattedPotential/bln';
 
     return Material(
       color: context.colors.surface,
@@ -758,282 +785,6 @@ class _AiEvaluationCard extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ChartCard extends StatelessWidget {
-  final List<TransactionModel> transactions;
-  final int? selectedDayIndex;
-  final ValueChanged<int> onSelectDay;
-  final VoidCallback onDetailTap;
-
-  const _ChartCard({
-    required this.transactions,
-    required this.selectedDayIndex,
-    required this.onSelectDay,
-    required this.onDetailTap,
-  });
-
-  List _buildLast7DaysData() {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    return List.generate(7, (i) {
-      final day = today.subtract(Duration(days: 6 - i));
-      double income = 0;
-      double expense = 0;
-      for (final tx in transactions) {
-        if (tx.date.year == day.year &&
-            tx.date.month == day.month &&
-            tx.date.day == day.day) {
-          if (tx.isIncome) {
-            income += tx.amount;
-          } else {
-            expense += tx.amount;
-          }
-        }
-      }
-      return {
-        'date': day,
-        'in': income.round(),
-        'out': expense.round(),
-      };
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    final locale = Localizations.localeOf(context).toString();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final outflowColor =
-        isDark ? context.colors.mutedText : const Color(0xFF7B8F77);
-
-    final chartData = _buildLast7DaysData();
-    int highest = 100000;
-    for (final d in chartData) {
-      final inVal = d['in'] as int;
-      final outVal = d['out'] as int;
-      if (inVal > highest) highest = inVal;
-      if (outVal > highest) highest = outVal;
-    }
-    final double maxVal = highest.toDouble();
-    const double chartHeight = 90.0;
-
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.lg),
-      decoration: BoxDecoration(
-        color: context.colors.surface,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
-        border: Border.all(color: context.colors.border),
-        boxShadow: [
-          BoxShadow(
-            color: context.colors.deepGreen.withValues(alpha: 0.024),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                l10n.lastSevenDays,
-                style: AppTextStyles.sectionTitle.copyWith(
-                  color: context.colors.textPrimary,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              GestureDetector(
-                onTap: onDetailTap,
-                child: Text(
-                  l10n.detail,
-                  style: AppTextStyles.sectionAction.copyWith(
-                    color: context.colors.primaryText,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.md),
-          if (selectedDayIndex != null)
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              margin: const EdgeInsets.only(bottom: AppSpacing.sm),
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.md,
-                vertical: AppSpacing.xs + 2,
-              ),
-              decoration: BoxDecoration(
-                color: context.colors.softSurface,
-                borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
-                border: Border.all(
-                  color: context.colors.primary.withValues(alpha: 0.3),
-                ),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    l10n.chartIncome(
-                      DateFormat('EEE', locale).format(
-                        chartData[selectedDayIndex!]['date'] as DateTime,
-                      ),
-                      _formatShort(
-                        chartData[selectedDayIndex!]['in'] as int,
-                        locale,
-                      ),
-                    ),
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: context.colors.primaryText,
-                    ),
-                  ),
-                  Text(
-                    l10n.chartExpense(
-                      _formatShort(
-                        chartData[selectedDayIndex!]['out'] as int,
-                        locale,
-                      ),
-                    ),
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: context.colors.secondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          SizedBox(
-            height: chartHeight + 28,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: List.generate(chartData.length, (i) {
-                final d = chartData[i];
-                final int inVal = d['in'] as int;
-                final int outVal = d['out'] as int;
-                final double inH = inVal == 0
-                    ? 6
-                    : ((inVal / maxVal) * chartHeight).clamp(8, chartHeight);
-                final double outH = outVal == 0
-                    ? 6
-                    : ((outVal / maxVal) * chartHeight).clamp(8, chartHeight);
-                final bool isSelected = selectedDayIndex == i;
-
-                return GestureDetector(
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    onSelectDay(i);
-                  },
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          AnimatedContainer(
-                            duration: const Duration(milliseconds: 300),
-                            width: 10,
-                            height: inH,
-                            decoration: BoxDecoration(
-                              color: isSelected
-                                  ? context.colors.primary
-                                  : context.colors.primary
-                                      .withValues(alpha: 0.9),
-                              borderRadius: BorderRadius.circular(4),
-                              border: isSelected
-                                  ? Border.all(color: Colors.white, width: 1.5)
-                                  : null,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          AnimatedContainer(
-                            duration: const Duration(milliseconds: 300),
-                            width: 10,
-                            height: outH,
-                            decoration: BoxDecoration(
-                              color: isSelected
-                                  ? (isDark
-                                      ? context.colors.mutedText
-                                      : const Color(0xFF5A7555))
-                                  : outflowColor,
-                              borderRadius: BorderRadius.circular(4),
-                              border: isSelected
-                                  ? Border.all(color: Colors.white, width: 1.5)
-                                  : null,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        DateFormat('EEE', locale).format(d['date'] as DateTime),
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight:
-                              isSelected ? FontWeight.w700 : FontWeight.w500,
-                          color: isSelected
-                              ? context.colors.textPrimary
-                              : context.colors.mutedText,
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }),
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          Row(
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: context.colors.primary,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                l10n.income,
-                style: AppTextStyles.footnote.copyWith(
-                  color: context.colors.mutedText,
-                  fontSize: 11,
-                ),
-              ),
-              const SizedBox(width: AppSpacing.lg),
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: outflowColor,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                l10n.expense,
-                style: AppTextStyles.footnote.copyWith(
-                  color: context.colors.mutedText,
-                  fontSize: 11,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _formatShort(int value, String locale) =>
-      NumberFormat.compact(locale: locale).format(value);
 }
 
 class _QuickActionButton extends StatefulWidget {
@@ -1194,150 +945,6 @@ class _HomeTransactionTile extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _AiInsightModal extends StatelessWidget {
-  final List<TransactionModel> transactions;
-  final VoidCallback onAction;
-
-  const _AiInsightModal({
-    required this.transactions,
-    required this.onAction,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    final locale = Localizations.localeOf(context).toString();
-    final fmt = NumberFormat.currency(
-      locale: locale,
-      symbol: 'Rp ',
-      decimalDigits: 0,
-    );
-
-    final double totalIn = transactions
-        .where((t) => t.isIncome)
-        .fold(0.0, (sum, t) => sum + t.amount);
-    final double totalOut = transactions
-        .where((t) => !t.isIncome)
-        .fold(0.0, (sum, t) => sum + t.amount);
-
-    final String insightText = transactions.isEmpty
-        ? 'Belum ada data transaksi untuk dievaluasi. Mulai catat pemasukan dan pengeluaranmu agar sistem dapat menganalisis pola keuanganmu.'
-        : 'Total pemasukanmu ${fmt.format(totalIn)} dan pengeluaranmu ${fmt.format(totalOut)}. Pertahankan rasio tabungan minimal 20% dari pemasukan bulanan.';
-
-    return Container(
-      margin: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: context.colors.surface,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusSheet),
-      ),
-      padding: const EdgeInsets.all(AppSpacing.xxl),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              margin: const EdgeInsets.only(bottom: AppSpacing.lg),
-              decoration: BoxDecoration(
-                color: context.colors.border,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-          ),
-          Row(
-            children: [
-              RoundedSquareIcon(
-                icon: Icons.auto_awesome,
-                backgroundColor: Theme.of(context).brightness == Brightness.dark
-                    ? context.colors.todayFill
-                    : const Color(0xFFFBF4E8),
-                iconColor: Theme.of(context).brightness == Brightness.dark
-                    ? context.colors.todayRing
-                    : const Color(0xFFC28B38),
-                size: 40,
-                iconSize: 22,
-                borderRadius: AppSpacing.radiusSm,
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.aiAnalysisTitle,
-                      style: AppTextStyles.sheetTitle.copyWith(
-                        color: context.colors.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      l10n.aiBasedOnMonth,
-                      style: AppTextStyles.footnote.copyWith(
-                        color: context.colors.mutedText,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.lg),
-          Container(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            decoration: BoxDecoration(
-              color: context.colors.softSurface,
-              borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  l10n.smartRecommendation,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: context.colors.textPrimary,
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  insightText,
-                  style: AppTextStyles.footnote.copyWith(
-                    fontSize: 12,
-                    color: context.colors.textPrimary,
-                    height: 1.4,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: AppSpacing.xl),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: onAction,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: context.colors.primary,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
-                ),
-                padding: const EdgeInsets.symmetric(vertical: 14),
-              ),
-              child: Text(
-                l10n.viewTransactionDetails,
-                style: AppTextStyles.primaryButton.copyWith(
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

@@ -205,4 +205,117 @@ class NotificationService {
       // Aman jika dipanggil di environment unit/widget test
     }
   }
+
+  static const String _chatChannelId = 'go_finance_chat_channel';
+  static const String _loanChannelId = 'go_finance_loan_channel';
+
+  static int idForLoanH1(String loanId) =>
+      ((loanId.hashCode & 0x1FFFFFFF) * 4) + 100;
+  static int idForLoanDue(String loanId) =>
+      ((loanId.hashCode & 0x1FFFFFFF) * 4) + 101;
+
+  /// Menampilkan notifikasi langsung saat teman mengirim pesan chat baru.
+  Future<void> showChatNotification({
+    required String senderName,
+    required String message,
+    required String friendId,
+  }) async {
+    if (!_initialized) {
+      await init();
+    }
+    if (_isTestEnv) return;
+    try {
+      const details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          _chatChannelId,
+          'Pesan Teman',
+          channelDescription: 'Notifikasi pesan masuk dari teman Go Finance',
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+        iOS: DarwinNotificationDetails(),
+      );
+      await _plugin.show(
+        (friendId.hashCode & 0x3FFFFFFF) + 5000,
+        'Pesan dari $senderName',
+        message,
+        details,
+      );
+    } catch (_) {}
+  }
+
+  /// Menampilkan notifikasi langsung untuk tagihan/pinjaman baru atau jatuh tempo.
+  Future<void> showInstantBillNotification({
+    required String title,
+    required String body,
+    int? notificationId,
+  }) async {
+    if (!_initialized) {
+      await init();
+    }
+    if (_isTestEnv) return;
+    try {
+      const details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          _loanChannelId,
+          'Pengingat Tagihan & Pinjaman',
+          channelDescription: 'Notifikasi tagihan pinjaman dan jatuh tempo',
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+        iOS: DarwinNotificationDetails(),
+      );
+      await _plugin.show(
+        notificationId ?? (DateTime.now().millisecondsSinceEpoch & 0x3FFFFFFF),
+        title,
+        body,
+        details,
+      );
+    } catch (_) {}
+  }
+
+  /// Menjadwalkan pengingat jatuh tempo pinjaman teman (H-1 dan hari-H pukul 09:00).
+  Future<void> scheduleLoanReminders({
+    required String loanId,
+    required String counterpartyName,
+    required double amount,
+    required DateTime dueDate,
+  }) async {
+    if (!_initialized) {
+      await init();
+    }
+    final now = DateTime.now();
+    final dueNineAm = DateTime(dueDate.year, dueDate.month, dueDate.day, 9, 0);
+    final h1Date = dueNineAm.subtract(const Duration(days: 1));
+    final formatted = NumberFormat.decimalPattern('id').format(amount.round());
+
+    if (h1Date.isAfter(now)) {
+      await _scheduleSingle(
+        id: idForLoanH1(loanId),
+        title: 'Pinjaman $counterpartyName jatuh tempo besok',
+        body: 'Siapkan Rp $formatted dan scan kode referral untuk melunasi.',
+        scheduledLocal: h1Date,
+        channelName: 'Pengingat Pinjaman Teman',
+        channelDescription: 'Notifikasi sebelum jatuh tempo pinjaman teman',
+      );
+    }
+    if (dueNineAm.isAfter(now)) {
+      await _scheduleSingle(
+        id: idForLoanDue(loanId),
+        title: 'Pinjaman $counterpartyName jatuh tempo hari ini',
+        body: 'Segera lunasi Rp $formatted sebelum status menjadi Overdue.',
+        scheduledLocal: dueNineAm,
+        channelName: 'Pengingat Pinjaman Teman',
+        channelDescription: 'Notifikasi jatuh tempo pinjaman teman',
+      );
+    }
+  }
+
+  Future<void> cancelLoanReminders(String loanId) async {
+    if (_isTestEnv) return;
+    try {
+      await _plugin.cancel(idForLoanH1(loanId));
+      await _plugin.cancel(idForLoanDue(loanId));
+    } catch (_) {}
+  }
 }

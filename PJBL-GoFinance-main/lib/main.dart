@@ -6,7 +6,9 @@ import 'package:go_finance/core/providers/theme_provider.dart';
 import 'package:go_finance/core/utils/date_locale_init.dart';
 import 'package:go_finance/l10n/generated/app_localizations.dart';
 import 'package:go_finance/features/bills/providers/bill_provider.dart';
+import 'package:go_finance/features/bills/providers/peer_loan_provider.dart';
 import 'package:go_finance/features/savings/providers/savings_provider.dart';
+import 'package:go_finance/features/social/providers/social_provider.dart';
 import 'package:go_finance/features/transactions/providers/transaction_provider.dart';
 import 'package:go_finance/features/bills/services/notification_service.dart';
 import 'package:go_finance/screens/splash_screen.dart';
@@ -44,6 +46,14 @@ class GoFinanceApp extends StatelessWidget {
         ChangeNotifierProvider<TransactionProvider>(
           lazy: false,
           create: (_) => TransactionProvider(),
+        ),
+        ChangeNotifierProvider<SocialProvider>(
+          lazy: false,
+          create: (_) => SocialProvider(),
+        ),
+        ChangeNotifierProvider<PeerLoanProvider>(
+          lazy: false,
+          create: (_) => PeerLoanProvider(),
         ),
         ChangeNotifierProvider<ThemeProvider>.value(value: themeProvider),
       ],

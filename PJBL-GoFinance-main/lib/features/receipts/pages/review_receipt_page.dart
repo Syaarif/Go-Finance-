@@ -208,26 +208,36 @@ class _ReviewReceiptPageState extends State<ReviewReceiptPage> {
     final l10n = AppLocalizations.of(context)!;
     if (_merchant.trim().isEmpty || _amount <= 0) return;
 
-    context.read<TransactionProvider>().addTransaction(
-          TransactionModel(
-            id: 'receipt_${DateTime.now().microsecondsSinceEpoch}',
-            title: _merchant,
-            subtitle: _category.label,
-            amount: _amount,
-            type: TransactionType.pengeluaran,
-            category: _category,
-            date: _date,
-            note: 'Struk: ${widget.sourceFileName}',
-          ),
-        );
+    final tx = TransactionModel(
+      id: 'receipt_${DateTime.now().microsecondsSinceEpoch}',
+      title: _merchant,
+      subtitle: _category.label,
+      amount: _amount,
+      type: TransactionType.pengeluaran,
+      category: _category,
+      date: _date,
+      note: 'Struk: ${widget.sourceFileName}',
+    );
+
+    final provider = context.read<TransactionProvider>();
+    provider.addTransaction(tx);
 
     final messenger = ScaffoldMessenger.of(context);
+    final primaryColor = context.colors.primary;
     Navigator.of(context).popUntil((route) => route.isFirst);
     messenger.showSnackBar(
       SnackBar(
         content: Text(l10n.receiptTransactionSaved(_merchant)),
-        backgroundColor: context.colors.primary,
+        backgroundColor: primaryColor,
         behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: 'Urungkan',
+          textColor: Colors.white,
+          onPressed: () {
+            provider.undoTransaction(tx);
+          },
+        ),
       ),
     );
   }

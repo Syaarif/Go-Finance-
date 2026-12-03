@@ -1,0 +1,105 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:go_finance/core/utils/date_locale_init.dart';
+import 'package:go_finance/features/bills/models/peer_loan.dart';
+import 'package:go_finance/features/bills/pages/bills_page.dart';
+import 'package:go_finance/features/bills/providers/bill_provider.dart';
+import 'package:go_finance/features/bills/providers/peer_loan_provider.dart';
+import 'package:go_finance/features/social/pages/friends_page.dart';
+import 'package:go_finance/features/social/providers/social_provider.dart';
+import 'package:go_finance/l10n/generated/app_localizations.dart';
+
+void main() {
+  setUpAll(() async {
+    await initializeIndonesianDateFormatting();
+  });
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  test('PeerLoan model menghitung sisa hari dan status overdue dengan benar', () {
+    final now = DateTime(2026, 12, 2);
+    final overdueLoan = PeerLoan(
+      id: '1',
+      lenderId: 'u1',
+      lenderName: 'Budi',
+      borrowerId: 'u2',
+      borrowerName: 'Andi',
+      amount: 150000,
+      note: 'Pinjam makan',
+      agreedDays: 3,
+      dueDate: DateTime(2026, 11, 30),
+      referralCode: 'GF-LN-ABC123',
+      status: PeerLoanStatus.notYetPaid,
+      createdAt: DateTime(2026, 11, 27),
+      isBorrower: true,
+    );
+
+    expect(overdueLoan.daysRemainingFrom(now), -2);
+    expect(overdueLoan.isOverdueAt(now), isTrue);
+    expect(overdueLoan.isPaid, isFalse);
+
+    final paidLoan = overdueLoan.copyWith(
+      status: PeerLoanStatus.paid,
+      paidAt: now,
+    );
+    expect(paidLoan.isPaid, isTrue);
+    expect(paidLoan.isOverdueAt(now), isFalse);
+  });
+
+  testWidgets('BillsPage memiliki tab Pinjaman Teman dan FriendsPage tampil tanpa error',
+      (WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(393, 852));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final billProvider = BillProvider(initialToday: DateTime(2026, 12, 2));
+    final loanProvider = PeerLoanProvider();
+    final socialProvider = SocialProvider();
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<BillProvider>.value(value: billProvider),
+          ChangeNotifierProvider<PeerLoanProvider>.value(value: loanProvider),
+          ChangeNotifierProvider<SocialProvider>.value(value: socialProvider),
+        ],
+        child: const MaterialApp(
+          locale: Locale('id'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: BillsPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Tagihan Rutin'), findsOneWidget);
+    expect(find.text('Pinjaman Teman'), findsOneWidget);
+
+    await tester.tap(find.text('Pinjaman Teman'));
+    await tester.pumpAndSettle();
+    expect(find.text('Belum ada pinjaman aktif'), findsOneWidget);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<SocialProvider>.value(value: socialProvider),
+        ],
+        child: const MaterialApp(
+          locale: Locale('id'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: FriendsPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Teman (0)'), findsOneWidget);
+    expect(find.text('Permintaan'), findsOneWidget);
+    expect(find.text('Tabungan'), findsAtLeastNWidgets(1));
+  });
+}

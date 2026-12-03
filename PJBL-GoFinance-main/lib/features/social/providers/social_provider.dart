@@ -1,0 +1,306 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:go_finance/core/services/aws_api_service.dart';
+import 'package:go_finance/core/services/aws_auth_service.dart';
+import 'package:go_finance/features/bills/services/notification_service.dart';
+import 'package:go_finance/features/social/models/friend_models.dart';
+import 'package:go_finance/features/transactions/models/transaction_model.dart';
+import 'package:go_finance/features/transactions/providers/transaction_provider.dart';
+
+/// Menyatukan state pertemanan, chat, dan tabungan bersama.
+class SocialProvider extends ChangeNotifier {
+  static const _keyFriends = 'gf_friends_v1';
+  static const _keyRequests = 'gf_friend_requests_v1';
+
+  List<AppUserProfile> _friends = [];
+  List<FriendRequestModel> _requests = [];
+  final Map<String, List<ChatMessageModel>> _chats = {};
+  final Map<String, int> _previousUnread = {};
+  List<SharedSavingModel> _sharedSavings = [];
+
+  bool _isLoading = false;
+  String? _error;
+  String _myUserId = '';
+
+  List<AppUserProfile> get friends => List.unmodifiable(_friends);
+  List<FriendRequestModel> get pendingIncoming =>
+      _requests.where((r) => r.isIncoming).toList();
+  List<FriendRequestModel> get pendingOutgoing =>
+      _requests.where((r) => !r.isIncoming).toList();
+  List<SharedSavingModel> get sharedSavings =>
+      List.unmodifiable(_sharedSavings);
+  bool get isLoading => _isLoading;
+  String? get error => _error;
+
+  int get totalUnread =>
+      _friends.fold(0, (sum, f) => sum + f.unreadCount);
+
+  List<ChatMessageModel> messagesFor(String friendId) =>
+      List.unmodifiable(_chats[friendId] ?? []);
+
+  SocialProvider() {
+    _init();
+  }
+
+  Future<void> _init() async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = await AwsAuthService.instance.getToken();
+    if (token != null && token.isNotEmpty) {
+      _myUserId = _extractSubFromToken(token);
+    }
+
+    // load cached friends
+    final cachedFriends = prefs.getString(_keyFriends);
+    if (cachedFriends != null) {
+      final list = jsonDecode(cachedFriends) as List;
+      _friends = list
+          .map((e) => AppUserProfile.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+      notifyListeners();
+    }
+
+    final token2 = await AwsAuthService.instance.getToken();
+    if (token2 != null && token2.isNotEmpty) {
+      await refresh();
+    }
+  }
+
+  String _extractSubFromToken(String token) {
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3) return '';
+      final payload = utf8.decode(base64Url.decode(base64Url.normalize(parts[1])));
+      final map = jsonDecode(payload) as Map<String, dynamic>;
+      return map['sub']?.toString() ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  String get myUserId => _myUserId;
+
+  Future<void> refresh() async {
+    _isLoading = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final rawFriends = await AwsApiService.instance.getFriends();
+      _friends = rawFriends
+          .map((e) => AppUserProfile.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+
+      for (final f in _friends) {
+        final prev = _previousUnread[f.id] ?? 0;
+        if (f.unreadCount > prev) {
+          await NotificationService.instance.showChatNotification(
+            senderName: f.name,
+            message: 'Ada ${f.unreadCount} pesan baru belum dibaca.',
+            friendId: f.id,
+          );
+        }
+        _previousUnread[f.id] = f.unreadCount;
+      }
+
+      final rawReqs = await AwsApiService.instance.getFriendRequests();
+      final requests = <FriendRequestModel>[];
+      for (final e in rawReqs) {
+        final m = Map<String, dynamic>.from(e as Map);
+        final senderId = m['sender_user_id'].toString();
+        final receiverId = m['receiver_user_id'].toString();
+        final isIncoming = receiverId == _myUserId;
+        requests.add(FriendRequestModel(
+          id: m['id'].toString(),
+          fromUser: AppUserProfile(
+            id: senderId,
+            name: m['sender_name']?.toString() ?? 'Pengguna',
+            email: m['sender_email']?.toString() ?? '',
+          ),
+          toUser: AppUserProfile(
+            id: receiverId,
+            name: m['receiver_name']?.toString() ?? 'Pengguna',
+            email: m['receiver_email']?.toString() ?? '',
+          ),
+          isIncoming: isIncoming,
+          status: FriendRequestStatus.pending,
+          createdAt: DateTime.tryParse(m['created_at']?.toString() ?? '') ??
+              DateTime.now(),
+        ));
+      }
+      _requests = requests;
+
+      final rawSavings = await AwsApiService.instance.getSharedSavings();
+      _sharedSavings = rawSavings
+          .map((e) =>
+              SharedSavingModel.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+          _keyFriends, jsonEncode(_friends.map((f) => f.toJson()).toList()));
+    } catch (e) {
+      _error = e.toString();
+      debugPrint('[SocialProvider] refresh error: $e');
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<List<AppUserProfile>> searchUsers(String q) async {
+    if (q.trim().isEmpty) return [];
+    try {
+      final raw = await AwsApiService.instance.searchUsers(q);
+      return raw
+          .map((e) =>
+              AppUserProfile.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    } catch (e) {
+      debugPrint('[SocialProvider] searchUsers error: $e');
+      return [];
+    }
+  }
+
+  Future<void> sendFriendRequest(String targetUserId) async {
+    await AwsApiService.instance.sendFriendRequest(targetUserId);
+    await refresh();
+  }
+
+  Future<void> respondRequest({
+    required String requestId,
+    required bool accept,
+  }) async {
+    await AwsApiService.instance.respondFriendRequest(
+      requestId: requestId,
+      accept: accept,
+    );
+    await refresh();
+  }
+
+  /// Memuat pesan chat dari API, menandai pesan sebagai sudah dibaca.
+  Future<void> loadChat(String friendId) async {
+    try {
+      final raw = await AwsApiService.instance.getChatMessages(friendId);
+      _chats[friendId] = raw.map((e) {
+        final m = Map<String, dynamic>.from(e as Map);
+        final senderId = m['sender_user_id'].toString();
+        final type = switch (m['message_type']?.toString()) {
+          'saving_invite' => ChatMessageType.savingInvite,
+          'loan_notice' => ChatMessageType.loanNotice,
+          _ => ChatMessageType.text,
+        };
+        return ChatMessageModel(
+          id: m['id'].toString(),
+          senderId: senderId,
+          receiverId: m['receiver_user_id'].toString(),
+          message: m['message'].toString(),
+          type: type,
+          createdAt:
+              DateTime.tryParse(m['created_at']?.toString() ?? '') ??
+                  DateTime.now(),
+          isRead: m['is_read'] == 1 || m['is_read'] == true,
+          isMine: senderId == _myUserId,
+        );
+      }).toList();
+
+      // Update unread count
+      final idx = _friends.indexWhere((f) => f.id == friendId);
+      if (idx != -1) {
+        _friends[idx] = _friends[idx].copyWith(unreadCount: 0);
+      }
+      notifyListeners();
+    } catch (e) {
+      debugPrint('[SocialProvider] loadChat error: $e');
+    }
+  }
+
+  Future<void> sendMessage({
+    required String friendId,
+    required String message,
+    ChatMessageType type = ChatMessageType.text,
+  }) async {
+    final typeStr = switch (type) {
+      ChatMessageType.savingInvite => 'saving_invite',
+      ChatMessageType.loanNotice => 'loan_notice',
+      _ => 'text',
+    };
+    await AwsApiService.instance.sendChatMessage(
+      friendId: friendId,
+      message: message,
+      messageType: typeStr,
+    );
+
+    // Optimistic local append
+    final local = ChatMessageModel(
+      id: 'local_${DateTime.now().millisecondsSinceEpoch}',
+      senderId: _myUserId,
+      receiverId: friendId,
+      message: message,
+      type: type,
+      createdAt: DateTime.now(),
+      isMine: true,
+    );
+    _chats[friendId] = [...(_chats[friendId] ?? []), local];
+    notifyListeners();
+  }
+
+  Future<void> createSharedSaving({
+    required String title,
+    required double targetAmount,
+    required DateTime targetDate,
+    required String friendUserId,
+  }) async {
+    await AwsApiService.instance.createSharedSaving(
+      title: title,
+      targetAmount: targetAmount,
+      targetDate: targetDate.toIso8601String().split('T').first,
+      friendUserId: friendUserId,
+    );
+    await refresh();
+  }
+
+  Future<void> contributeToSharedSaving({
+    required String savingId,
+    required double amount,
+    String? note,
+    TransactionProvider? txProvider,
+  }) async {
+    await AwsApiService.instance.contributeSharedSaving(
+      savingId: savingId,
+      amount: amount,
+      note: note,
+    );
+    if (txProvider != null && amount > 0) {
+      final saving = _sharedSavings.cast<SharedSavingModel?>().firstWhere(
+            (s) => s?.id == savingId,
+            orElse: () => null,
+          );
+      txProvider.addTransaction(
+        TransactionModel(
+          id: 'ss_${savingId}_${DateTime.now().millisecondsSinceEpoch}',
+          title: saving?.title ?? 'Tabungan Bersama',
+          subtitle: 'Setoran Tabungan Bersama',
+          amount: amount,
+          type: TransactionType.pengeluaran,
+          category: TransactionCategory.lainnya,
+          date: DateTime.now(),
+          note: note ?? 'Setoran Tabungan Bersama',
+        ),
+      );
+    }
+    await refresh();
+  }
+
+  Future<void> clearLocalSession() async {
+    _friends = [];
+    _requests = [];
+    _chats.clear();
+    _sharedSavings = [];
+    _myUserId = '';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_keyFriends);
+    await prefs.remove(_keyRequests);
+    notifyListeners();
+  }
+}
