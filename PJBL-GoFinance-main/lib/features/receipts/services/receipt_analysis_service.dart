@@ -96,7 +96,10 @@ Aturan:
             if (rawText != null && rawText.isNotEmpty) {
               return parseGeminiJson(rawText);
             }
-            if (decoded.containsKey('amount') || decoded.containsKey('error')) {
+            if (decoded.containsKey('total_amount') ||
+                decoded.containsKey('amount') ||
+                decoded.containsKey('data') ||
+                decoded.containsKey('error')) {
               return parseGeminiJson(jsonEncode(decoded));
             }
           } on ReceiptAnalysisException {
@@ -271,22 +274,32 @@ Aturan:
       }
     }
 
-    late final Map<String, dynamic> json;
+    late final Map<String, dynamic> rawJson;
     try {
-      json = Map<String, dynamic>.from(jsonDecode(cleaned) as Map);
+      rawJson = Map<String, dynamic>.from(jsonDecode(cleaned) as Map);
     } catch (_) {
       throw const ReceiptAnalysisException(
         'Format hasil AI tidak dikenali. Coba foto ulang struk.',
       );
     }
 
-    final errorMessage = json['error']?.toString().trim();
+    // Unwrap properti "data" bila Lambda mengembalikan wrapper {status, data: {...}}
+    final Map<String, dynamic> json =
+        (rawJson['merchant'] == null &&
+                rawJson['total_amount'] == null &&
+                rawJson['amount'] == null &&
+                rawJson['data'] is Map)
+            ? Map<String, dynamic>.from(rawJson['data'] as Map)
+            : rawJson;
+
+    final errorMessage =
+        (json['error'] ?? rawJson['error'])?.toString().trim();
     if (errorMessage != null && errorMessage.isNotEmpty) {
       throw ReceiptAnalysisException(errorMessage);
     }
 
     final merchant = (json['merchant']?.toString() ?? '').trim();
-    final rawAmount = json['amount'];
+    final rawAmount = json['total_amount'] ?? json['amount'];
     double? amount;
     if (rawAmount is num) {
       amount = rawAmount.toDouble();
@@ -300,13 +313,14 @@ Aturan:
       );
     }
 
-    final dateStr = (json['date']?.toString() ?? '').trim();
+    final dateStr =
+        (json['transaction_date'] ?? json['date'] ?? '').toString().trim();
     final parsedDate = DateTime.tryParse(dateStr) ?? DateTime.now();
 
     final categoryStr = (json['category']?.toString() ?? '').trim();
     final category = _parseCategory(categoryStr, merchant);
 
-    final summary = json['summary']?.toString().trim();
+    final summary = (json['note'] ?? json['summary'])?.toString().trim();
     final items = _parseItems(json['items'], category);
 
     return ReceiptAnalysisModel(
@@ -367,6 +381,12 @@ Aturan:
     String merchant,
   ) {
     final normalized = categoryStr.toLowerCase();
+    if (normalized.contains('makan') || normalized.contains('minum')) {
+      return TransactionCategory.makananMinuman;
+    }
+    if (normalized.contains('tagihan') || normalized.contains('utilitas')) {
+      return TransactionCategory.tagihan;
+    }
     switch (normalized) {
       case 'belanja':
         return TransactionCategory.belanja;

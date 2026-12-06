@@ -115,5 +115,29 @@ TANGGAL 20/11/2026
       expect(parsed.merchant, 'Alfamart');
       expect(parsed.amount, 12000);
     });
+
+    test('parses live AWS Lambda /receipts/analyze response payload', () {
+      final parsed = ReceiptAnalysisService.parseGeminiJson('''
+{
+  "status": "success",
+  "merchant": "Kopi Kenangan",
+  "total_amount": 48000,
+  "transaction_date": "2026-12-06",
+  "category": "Makanan & Minuman",
+  "note": "2x Kopi Susu",
+  "items": [
+    { "name": "Kopi Susu", "qty": 2, "price": 48000 }
+  ]
+}
+''');
+
+      expect(parsed.merchant, 'Kopi Kenangan');
+      expect(parsed.amount, 48000);
+      expect(parsed.date, DateTime(2026, 12, 6));
+      expect(parsed.category, TransactionCategory.makananMinuman);
+      expect(parsed.summary, '2x Kopi Susu');
+      expect(parsed.items.length, 1);
+      expect(parsed.items.first.name, 'Kopi Susu');
+    });
   });
 }
