@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:http/http.dart' as http;
+import 'package:go_finance/core/services/aws_api_service.dart';
+import 'package:go_finance/core/services/aws_auth_service.dart';
 import 'package:go_finance/core/services/gemini_config.dart';
 import 'package:go_finance/features/receipts/models/receipt_analysis_model.dart';
 import 'package:go_finance/features/transactions/models/transaction_model.dart';
@@ -41,10 +43,6 @@ class ReceiptAnalysisService {
           (apiKeyOverride != null && apiKeyOverride.trim().isNotEmpty)
               ? apiKeyOverride.trim()
               : GeminiConfig.apiKey;
-
-      if (apiKey.isEmpty) {
-        return await analyzeOfflineOcr(filePath: filePath);
-      }
 
       final lowerPath = filePath.toLowerCase();
       final mimeType = lowerPath.endsWith('.png') ? 'image/png' : 'image/jpeg';
@@ -82,6 +80,33 @@ Aturan:
   - "lainnya" jika tidak masuk kategori di atas
 - Jika gambar bukan struk atau sama sekali tidak terbaca, kembalikan {"error": "Struk tidak terbaca. Pastikan foto fokus dan cukup terang."}.
 ''';
+
+      // Jika API key tidak ditanam di APK, gunakan AWS Lambda proxy (/receipts/analyze)
+      if (apiKey.isEmpty) {
+        final token = await AwsAuthService.instance.getToken();
+        if (token != null && token.isNotEmpty) {
+          try {
+            final decoded =
+                await AwsApiService.instance.analyzeReceiptWithGeminiProxy(
+              base64Image: base64Image,
+              mimeType: mimeType,
+              prompt: prompt,
+            );
+            final rawText = extractResponseText(decoded);
+            if (rawText != null && rawText.isNotEmpty) {
+              return parseGeminiJson(rawText);
+            }
+            if (decoded.containsKey('amount') || decoded.containsKey('error')) {
+              return parseGeminiJson(jsonEncode(decoded));
+            }
+          } on ReceiptAnalysisException {
+            rethrow;
+          } catch (e) {
+            debugPrint('[ReceiptScan] AWS proxy fallback ke OCR lokal: $e');
+          }
+        }
+        return await analyzeOfflineOcr(filePath: filePath);
+      }
 
       final body = jsonEncode({
         'contents': [

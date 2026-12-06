@@ -332,4 +332,26 @@ class AwsApiService {
       throw Exception('Verifikasi kode referral gagal (${res.statusCode}): ${res.body}');
     }
   }
+
+  Future<JsonMap> analyzeReceiptWithGeminiProxy({
+    required String base64Image,
+    required String mimeType,
+    required String prompt,
+  }) async {
+    final res = await http
+        .post(
+          Uri.parse('${AwsConfig.apiBaseUrl}/receipts/analyze'),
+          headers: await _authHeaders(),
+          body: jsonEncode({
+            'image_base64': base64Image,
+            'mime_type': mimeType,
+            'prompt': prompt,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    if (res.statusCode == 200) {
+      return Map<String, dynamic>.from(jsonDecode(res.body) as Map);
+    }
+    throw Exception('Proxy Gemini gagal (${res.statusCode}): ${res.body}');
+  }
 }
