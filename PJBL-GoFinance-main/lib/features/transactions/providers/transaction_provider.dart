@@ -10,9 +10,11 @@ class TransactionProvider extends ChangeNotifier {
   static const String _keySaldoTabungan = 'gf_saldo_tabungan_v1';
   static const String _keyTransactions = 'gf_transactions_json_v1';
   static const String _keyDeletedTxKeys = 'gf_deleted_tx_keys_v1';
+  static const String _keyDeletedBalanceDelta = 'gf_deleted_balance_delta_v1';
 
   double _saldoAktif = 0.0;
   double _saldoTabungan = 0.0;
+  double _pendingDeletedDelta = 0.0;
   int? _defaultWalletId;
   List<TransactionModel> _all = [];
   final List<TransactionModel> _undoHistory = [];
@@ -61,6 +63,7 @@ class TransactionProvider extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       _saldoAktif = prefs.getDouble(_keySaldoAktif) ?? 0.0;
       _saldoTabungan = prefs.getDouble(_keySaldoTabungan) ?? 0.0;
+      _pendingDeletedDelta = prefs.getDouble(_keyDeletedBalanceDelta) ?? 0.0;
       _deletedTxKeys
         ..clear()
         ..addAll(prefs.getStringList(_keyDeletedTxKeys) ?? const []);
@@ -117,7 +120,7 @@ class TransactionProvider extends ChangeNotifier {
 
       // 3. Ambil daftar transaksi dari RDS (kecualikan yang sudah dihapus user)
       final rawTx = await AwsApiService.instance.getTransactions();
-      final parsed = rawTx.map((item) {
+      final allFromAws = rawTx.map((item) {
         final map = Map<String, dynamic>.from(item as Map);
         final typeStr = (map['type'] ?? 'expense').toString();
         final isIncome = typeStr == 'income' || typeStr == 'pemasukan';
@@ -150,11 +153,31 @@ class TransactionProvider extends ChangeNotifier {
               DateTime.now(),
           note: rawNote,
         );
-      }).where((tx) {
+      }).toList();
+
+      final deletedStillInAws = allFromAws.where((tx) {
+        return _deletedTxKeys.contains(tx.id) ||
+            _deletedTxKeys.contains(_txSignature(tx));
+      }).toList();
+
+      if (deletedStillInAws.isNotEmpty) {
+        // Backend masih menyimpan transaksi yang sudah dihapus user,
+        // hitung koreksi saldo secara presisi dari transaksi yang tersaring.
+        var correction = 0.0;
+        for (final tx in deletedStillInAws) {
+          correction +=
+              tx.type == TransactionType.pemasukan ? -tx.amount : tx.amount;
+        }
+        _pendingDeletedDelta = correction;
+        _saldoAktif += _pendingDeletedDelta;
+      } else {
+        _pendingDeletedDelta = 0.0;
+      }
+
+      _all = allFromAws.where((tx) {
         return !_deletedTxKeys.contains(tx.id) &&
             !_deletedTxKeys.contains(_txSignature(tx));
       }).toList();
-      _all = parsed;
 
       await _saveToStorage();
     } catch (e) {
@@ -170,6 +193,7 @@ class TransactionProvider extends ChangeNotifier {
   Future<void> clearLocalSession() async {
     _saldoAktif = 0.0;
     _saldoTabungan = 0.0;
+    _pendingDeletedDelta = 0.0;
     _defaultWalletId = null;
     _all = [];
     _undoHistory.clear();
@@ -181,6 +205,7 @@ class TransactionProvider extends ChangeNotifier {
     await prefs.remove(_keySaldoTabungan);
     await prefs.remove(_keyTransactions);
     await prefs.remove(_keyDeletedTxKeys);
+    await prefs.remove(_keyDeletedBalanceDelta);
     notifyListeners();
   }
 
@@ -192,6 +217,7 @@ class TransactionProvider extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setDouble(_keySaldoAktif, _saldoAktif);
       await prefs.setDouble(_keySaldoTabungan, _saldoTabungan);
+      await prefs.setDouble(_keyDeletedBalanceDelta, _pendingDeletedDelta);
       final jsonList = _all.map((t) => t.toJson()).toList();
       await prefs.setString(_keyTransactions, jsonEncode(jsonList));
       await prefs.setStringList(_keyDeletedTxKeys, _deletedTxKeys.toList());
@@ -343,11 +369,19 @@ class TransactionProvider extends ChangeNotifier {
     _all = List<TransactionModel>.from(_all)..removeAt(idx);
     if (removed.type == TransactionType.pemasukan) {
       _saldoAktif -= removed.amount;
+      _pendingDeletedDelta -= removed.amount;
     } else {
       _saldoAktif += removed.amount;
+      _pendingDeletedDelta += removed.amount;
     }
     _saveToStorage();
     notifyListeners();
+    AwsApiService.instance.deleteTransaction(removed.id).then((deletedOnAws) {
+      if (deletedOnAws) {
+        _pendingDeletedDelta = 0.0;
+        syncFromAws();
+      }
+    });
     return true;
   }
 

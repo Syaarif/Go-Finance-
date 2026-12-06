@@ -91,6 +91,20 @@ class AwsApiService {
     }
   }
 
+  Future<bool> deleteTransaction(String transactionId) async {
+    try {
+      final res = await http.delete(
+        Uri.parse(
+          '${AwsConfig.apiBaseUrl}/transactions/${Uri.encodeComponent(transactionId)}',
+        ),
+        headers: await _authHeaders(),
+      );
+      return res.statusCode == 200 || res.statusCode == 204;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<List<dynamic>> getAdminUsers() async {
     final res = await http.get(
       Uri.parse('${AwsConfig.apiBaseUrl}/admin/users'),
