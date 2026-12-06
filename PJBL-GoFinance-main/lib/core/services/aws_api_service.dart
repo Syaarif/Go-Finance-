@@ -218,13 +218,19 @@ class AwsApiService {
   }
 
   Future<List<dynamic>> getChatMessages(String friendId) async {
-    final res = await http.get(
-      Uri.parse('${AwsConfig.apiBaseUrl}/chats/${Uri.encodeComponent(friendId)}'),
-      headers: await _authHeaders(),
-    );
+    final res = await http
+        .get(
+          Uri.parse(
+              '${AwsConfig.apiBaseUrl}/chats/${Uri.encodeComponent(friendId)}'),
+          headers: await _authHeaders(),
+        )
+        .timeout(const Duration(seconds: 12));
     if (res.statusCode == 200) {
       final decoded = jsonDecode(res.body);
       return List<dynamic>.from(decoded['data'] ?? []);
+    }
+    if (res.statusCode == 404) {
+      throw Exception('Endpoint chat belum terpasang di AWS API Gateway.');
     }
     throw Exception('Gagal memuat chat (${res.statusCode}): ${res.body}');
   }
@@ -235,15 +241,21 @@ class AwsApiService {
     String messageType = 'text',
     Map<String, dynamic>? metadata,
   }) async {
-    final res = await http.post(
-      Uri.parse('${AwsConfig.apiBaseUrl}/chats/${Uri.encodeComponent(friendId)}'),
-      headers: await _authHeaders(),
-      body: jsonEncode({
-        'message': message,
-        'message_type': messageType,
-        if (metadata != null) 'metadata': metadata,
-      }),
-    );
+    final res = await http
+        .post(
+          Uri.parse(
+              '${AwsConfig.apiBaseUrl}/chats/${Uri.encodeComponent(friendId)}'),
+          headers: await _authHeaders(),
+          body: jsonEncode({
+            'message': message,
+            'message_type': messageType,
+            if (metadata != null) 'metadata': metadata,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode == 404) {
+      throw Exception('Endpoint chat belum terpasang di AWS API Gateway.');
+    }
     if (res.statusCode != 201 && res.statusCode != 200) {
       throw Exception('Gagal mengirim pesan (${res.statusCode}): ${res.body}');
     }

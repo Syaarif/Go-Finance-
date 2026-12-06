@@ -31,10 +31,13 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _loadChat() async {
-    setState(() => _isLoading = true);
-    await context.read<SocialProvider>().loadChat(widget.friend.id);
-    setState(() => _isLoading = false);
-    _scrollToBottom();
+    if (mounted) setState(() => _isLoading = true);
+    try {
+      await context.read<SocialProvider>().loadChat(widget.friend.id);
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+      _scrollToBottom();
+    }
   }
 
   void _scrollToBottom() {
@@ -51,14 +54,30 @@ class _ChatPageState extends State<ChatPage> {
 
   Future<void> _send() async {
     final msg = _ctrl.text.trim();
-    if (msg.isEmpty) return;
+    if (msg.isEmpty || _isSending) return;
     _ctrl.clear();
     setState(() => _isSending = true);
-    await context
-        .read<SocialProvider>()
-        .sendMessage(friendId: widget.friend.id, message: msg);
-    setState(() => _isSending = false);
-    _scrollToBottom();
+    try {
+      await context
+          .read<SocialProvider>()
+          .sendMessage(friendId: widget.friend.id, message: msg);
+      _scrollToBottom();
+    } catch (e) {
+      if (!mounted) return;
+      _ctrl.text = msg;
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: context.colors.negative,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _isSending = false);
+    }
   }
 
   @override
@@ -104,6 +123,12 @@ class _ChatPageState extends State<ChatPage> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Muat ulang chat',
+            icon: Icon(Icons.refresh_rounded,
+                color: context.colors.mutedText, size: 20),
+            onPressed: _isLoading ? null : _loadChat,
+          ),
           PopupMenuButton<String>(
             icon: Icon(Icons.more_vert_rounded,
                 color: context.colors.mutedText),
