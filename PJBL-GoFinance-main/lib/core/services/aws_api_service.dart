@@ -337,6 +337,7 @@ class AwsApiService {
     required String base64Image,
     required String mimeType,
     required String prompt,
+    String? rawText,
   }) async {
     final res = await http
         .post(
@@ -346,9 +347,11 @@ class AwsApiService {
             'image_base64': base64Image,
             'mime_type': mimeType,
             'prompt': prompt,
+            if (rawText != null && rawText.trim().isNotEmpty)
+              'raw_text': rawText.trim(),
           }),
         )
-        .timeout(const Duration(seconds: 20));
+        .timeout(const Duration(seconds: 30));
     if (res.statusCode == 200) {
       return Map<String, dynamic>.from(jsonDecode(res.body) as Map);
     }

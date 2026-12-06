@@ -139,5 +139,21 @@ TANGGAL 20/11/2026
       expect(parsed.items.length, 1);
       expect(parsed.items.first.name, 'Kopi Susu');
     });
+
+    test('parses Indonesian ribu/rb items and total accurately', () {
+      final parsed = ReceiptAnalysisService.parseRecognizedText('''
+Warung Makan Enak
+20 ribu nasi goreng
+33 ribu es teh
+total 53 ribu
+''');
+
+      expect(parsed.amount, 53000);
+      expect(parsed.items.length, 2);
+      expect(parsed.items[0].name, 'nasi goreng');
+      expect(parsed.items[0].price, 20000);
+      expect(parsed.items[1].name, 'es teh');
+      expect(parsed.items[1].price, 33000);
+    });
   });
 }

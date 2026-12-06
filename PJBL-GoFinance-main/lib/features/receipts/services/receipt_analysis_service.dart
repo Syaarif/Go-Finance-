@@ -83,6 +83,7 @@ Aturan:
 
       // Jika API key tidak ditanam di APK, gunakan AWS Lambda proxy (/receipts/analyze)
       if (apiKey.isEmpty) {
+        final rawOcrText = await _extractRawTextSafe(filePath);
         final token = await AwsAuthService.instance.getToken();
         if (token != null && token.isNotEmpty) {
           try {
@@ -91,16 +92,20 @@ Aturan:
               base64Image: base64Image,
               mimeType: mimeType,
               prompt: prompt,
+              rawText: rawOcrText,
             );
             final rawText = extractResponseText(decoded);
+            ReceiptAnalysisModel? parsed;
             if (rawText != null && rawText.isNotEmpty) {
-              return parseGeminiJson(rawText);
-            }
-            if (decoded.containsKey('total_amount') ||
+              parsed = parseGeminiJson(rawText);
+            } else if (decoded.containsKey('total_amount') ||
                 decoded.containsKey('amount') ||
                 decoded.containsKey('data') ||
                 decoded.containsKey('error')) {
-              return parseGeminiJson(jsonEncode(decoded));
+              parsed = parseGeminiJson(jsonEncode(decoded));
+            }
+            if (parsed != null) {
+              return _ensureItemsPresent(parsed, rawOcrText: rawOcrText);
             }
           } on ReceiptAnalysisException {
             rethrow;
@@ -435,6 +440,66 @@ Aturan:
     }
   }
 
+  Future<String?> _extractRawTextSafe(String filePath) async {
+    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    try {
+      final recognized = await recognizer.processImage(
+        InputImage.fromFilePath(filePath),
+      );
+      final text = recognized.text.trim();
+      return text.isNotEmpty ? text : null;
+    } catch (_) {
+      return null;
+    } finally {
+      await recognizer.close();
+    }
+  }
+
+  static ReceiptAnalysisModel _ensureItemsPresent(
+    ReceiptAnalysisModel model, {
+    String? rawOcrText,
+  }) {
+    if (model.items.isNotEmpty) return model;
+    if (rawOcrText != null && rawOcrText.isNotEmpty) {
+      final lines = rawOcrText
+          .split(RegExp(r'[\r\n]+'))
+          .map((l) => l.trim().replaceAll(RegExp(r'\s+'), ' '))
+          .where((l) => l.isNotEmpty)
+          .toList();
+      final ocrItems = _extractLineItems(lines, model.category);
+      if (ocrItems.isNotEmpty) {
+        return ReceiptAnalysisModel(
+          merchant: model.merchant,
+          amount: model.amount,
+          date: model.date,
+          category: model.category,
+          type: model.type,
+          summary: model.summary,
+          items: ocrItems,
+        );
+      }
+    }
+    final fallbackName = (model.summary != null && model.summary!.isNotEmpty)
+        ? model.summary!
+        : model.merchant;
+    return ReceiptAnalysisModel(
+      merchant: model.merchant,
+      amount: model.amount,
+      date: model.date,
+      category: model.category,
+      type: model.type,
+      summary: model.summary,
+      items: [
+        ReceiptItem(
+          name: fallbackName,
+          category: model.category,
+          qty: 1,
+          price: model.amount,
+        ),
+      ],
+    );
+  }
+
   static ReceiptAnalysisModel parseRecognizedText(String text) {
     final lines = text
         .split(RegExp(r'[\r\n]+'))
@@ -449,7 +514,17 @@ Aturan:
     }
 
     final merchant = _extractMerchant(lines);
-    final amount = _extractAmount(lines);
+    final resolvedMerchant = merchant ?? 'Transaksi Struk';
+    final category = _inferCategory(resolvedMerchant);
+    final items = _extractLineItems(lines, category);
+    var amount = _extractAmount(lines);
+    if (amount == null && items.isNotEmpty) {
+      final sum = items.fold<double>(
+        0,
+        (total, item) => total + (item.price ?? 0),
+      );
+      if (sum > 0) amount = sum;
+    }
     final date = _extractDate(lines);
 
     if (amount == null) {
@@ -464,15 +539,75 @@ Aturan:
       );
     }
 
-    final resolvedMerchant = merchant ?? 'Transaksi Struk';
     final resolvedDate = date ?? DateTime.now();
 
     return ReceiptAnalysisModel(
       merchant: resolvedMerchant,
       amount: amount,
       date: resolvedDate,
-      category: _inferCategory(resolvedMerchant),
+      category: category,
+      items: items,
     );
+  }
+
+  static List<ReceiptItem> _extractLineItems(
+    List<String> lines,
+    TransactionCategory fallbackCategory,
+  ) {
+    final skipLine = RegExp(
+      r'\b(?:GRAND\s*TOTAL|TOTAL|SUBTOTAL|SUB\s*TOTAL|BAYAR|TUNAI|CASH|KEMBALI|CHANGE|DISKON|DISCOUNT|PAJAK|PPN|TAX|ADMIN|TANGGAL|DATE|KASIR|TELP|NO\.?)\b',
+      caseSensitive: false,
+    );
+    final priceAtEnd = RegExp(
+      r'^(?:(\d+)\s*[xX*]\s*)?(.+?)\s+(?:Rp\.?\s*)?(\d[\d.,]*\s*(?:ribu|rb|k)?)$',
+      caseSensitive: false,
+    );
+    final priceAtStart = RegExp(
+      r'^(?:Rp\.?\s*)?(\d[\d.,]*\s*(?:ribu|rb|k)?)\s+([A-Za-z].{2,})$',
+      caseSensitive: false,
+    );
+
+    final items = <ReceiptItem>[];
+    for (final line in lines) {
+      if (skipLine.hasMatch(line) || _datePattern.hasMatch(line)) continue;
+
+      String? name;
+      String? rawPrice;
+      int qty = 1;
+
+      final mEnd = priceAtEnd.firstMatch(line);
+      if (mEnd != null) {
+        qty = int.tryParse(mEnd.group(1) ?? '') ?? 1;
+        name = mEnd.group(2)?.trim();
+        rawPrice = mEnd.group(3);
+      } else {
+        final mStart = priceAtStart.firstMatch(line);
+        if (mStart != null) {
+          rawPrice = mStart.group(1);
+          name = mStart.group(2)?.trim();
+        }
+      }
+
+      if (name == null ||
+          rawPrice == null ||
+          name.length < 2 ||
+          !RegExp(r'[A-Za-z]').hasMatch(name)) {
+        continue;
+      }
+
+      final price = _parseAmount(rawPrice);
+      if (price == null || price < 100 || price > 100000000) continue;
+
+      items.add(
+        ReceiptItem(
+          name: name,
+          category: _inferCategory(name, fallback: fallbackCategory),
+          qty: qty > 0 ? qty : 1,
+          price: price,
+        ),
+      );
+    }
+    return items;
   }
 
   static String? _extractMerchant(List<String> lines) {
@@ -500,7 +635,7 @@ Aturan:
       r'\b(?:GRAND\s*TOTAL|TOTAL(?:\s+(?:BAYAR|PEMBAYARAN|BELANJA|DUE|PAYABLE))?|AMOUNT\s+DUE|JUMLAH(?:\s+(?:BAYAR|TOTAL))?|TAGIHAN|PAYABLE)\b',
       caseSensitive: false,
     );
-    final numberPattern = RegExp(r'\d[\d.,]*');
+    final numberPattern = RegExp(r'\d[\d.,]*(?:\s*(?:ribu|rb|k))?', caseSensitive: false);
     final candidates = <({int score, int position, double amount})>[];
 
     for (var index = 0; index < lines.length; index++) {
@@ -541,6 +676,8 @@ Aturan:
   }
 
   static double? _parseAmount(String value) {
+    final lower = value.toLowerCase();
+    final multiplier = RegExp(r'(?:ribu|rb|\bk\b)').hasMatch(lower) ? 1000.0 : 1.0;
     final cleaned = value.replaceAll(RegExp(r'[^\d.,-]'), '');
     if (cleaned.isEmpty || cleaned.startsWith('-')) return null;
 
@@ -566,7 +703,8 @@ Aturan:
     }
 
     final amount = double.tryParse(normalized);
-    return amount != null && amount > 0 ? amount : null;
+    if (amount == null || amount <= 0) return null;
+    return amount * multiplier;
   }
 
   static final _datePattern = RegExp(
