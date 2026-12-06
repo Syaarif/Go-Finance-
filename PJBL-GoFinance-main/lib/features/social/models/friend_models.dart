@@ -46,9 +46,17 @@ class AppUserProfile {
     final rawName =
         (json['full_name'] ?? json['name'] ?? '').toString().trim();
     final email = (json['email'] ?? '').toString();
+    final candidates = [
+      json['cognito_sub']?.toString().trim() ?? '',
+      json['user_id']?.toString().trim() ?? '',
+      json['id']?.toString().trim() ?? '',
+    ];
+    final resolvedId = candidates.firstWhere(
+      (c) => c.isNotEmpty && c != 'null',
+      orElse: () => '',
+    );
     return AppUserProfile(
-      id: (json['cognito_sub'] ?? json['user_id'] ?? json['id'] ?? '')
-          .toString(),
+      id: resolvedId,
       name: rawName.isNotEmpty
           ? rawName
           : (email.isNotEmpty ? email.split('@').first : 'Pengguna'),

@@ -7,6 +7,7 @@ import 'package:go_finance/features/bills/models/peer_loan.dart';
 import 'package:go_finance/features/bills/pages/bills_page.dart';
 import 'package:go_finance/features/bills/providers/bill_provider.dart';
 import 'package:go_finance/features/bills/providers/peer_loan_provider.dart';
+import 'package:go_finance/features/social/models/friend_models.dart';
 import 'package:go_finance/features/social/pages/friends_page.dart';
 import 'package:go_finance/features/social/providers/social_provider.dart';
 import 'package:go_finance/l10n/generated/app_localizations.dart';
@@ -101,5 +102,28 @@ void main() {
     expect(find.text('Teman (0)'), findsOneWidget);
     expect(find.text('Permintaan'), findsOneWidget);
     expect(find.text('Tabungan'), findsAtLeastNWidgets(1));
+  });
+
+  test('AppUserProfile.fromJson memilih ID non-kosong dari cognito_sub atau user_id', () {
+    final userEmptySub = AppUserProfile.fromJson({
+      'user_id': 12,
+      'cognito_sub': '',
+      'email': 'budi@example.com',
+      'full_name': 'Budi',
+      'friendship_status': 'none',
+    });
+    expect(userEmptySub.id, '12');
+    expect(userEmptySub.name, 'Budi');
+    expect(userEmptySub.friendshipStatus, 'none');
+
+    final userWithSub = AppUserProfile.fromJson({
+      'user_id': 12,
+      'cognito_sub': 'sub-abc',
+      'email': 'budi@example.com',
+      'full_name': 'Budi',
+      'friendship_status': 'pending_sent',
+    });
+    expect(userWithSub.id, 'sub-abc');
+    expect(userWithSub.friendshipStatus, 'pending_sent');
   });
 }

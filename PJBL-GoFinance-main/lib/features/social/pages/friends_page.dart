@@ -649,6 +649,7 @@ class _SearchResultTile extends StatefulWidget {
 
 class _SearchResultTileState extends State<_SearchResultTile> {
   bool _sent = false;
+  bool _sending = false;
 
   @override
   Widget build(BuildContext context) {
@@ -707,42 +708,64 @@ class _SearchResultTileState extends State<_SearchResultTile> {
             )
           else
             _SmallButton(
-              label: widget.user.friendshipStatus == 'pending_received'
-                  ? 'Masuk'
-                  : 'Tambah',
+              label: _sending
+                  ? 'Mengirim...'
+                  : widget.user.friendshipStatus == 'pending_received'
+                      ? 'Masuk'
+                      : 'Tambah',
               color: context.colors.primary,
-              onTap: () async {
-                try {
-                  await context
-                      .read<SocialProvider>()
-                      .sendFriendRequest(widget.user.id);
-                  if (!context.mounted) return;
-                  setState(() => _sent = true);
-                  ScaffoldMessenger.of(context)
-                    ..clearSnackBars()
-                    ..showSnackBar(
-                      SnackBar(
-                        content: Text(
-                            'Permintaan pertemanan dikirim ke ${widget.user.name}.'),
-                        backgroundColor: context.colors.primary,
-                        behavior: SnackBarBehavior.floating,
-                        duration: const Duration(seconds: 2),
-                      ),
-                    );
-                } catch (e) {
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context)
-                    ..clearSnackBars()
-                    ..showSnackBar(
-                      SnackBar(
-                        content: Text('Gagal kirim permintaan: $e'),
-                        backgroundColor: context.colors.negative,
-                        behavior: SnackBarBehavior.floating,
-                        duration: const Duration(seconds: 3),
-                      ),
-                    );
-                }
-              },
+              onTap: _sending
+                  ? () {}
+                  : () async {
+                      if (widget.user.id.isEmpty) {
+                        ScaffoldMessenger.of(context)
+                          ..clearSnackBars()
+                          ..showSnackBar(
+                            SnackBar(
+                              content: const Text(
+                                  'ID pengguna tidak valid (kosong).'),
+                              backgroundColor: context.colors.negative,
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        return;
+                      }
+                      setState(() => _sending = true);
+                      try {
+                        await context
+                            .read<SocialProvider>()
+                            .sendFriendRequest(widget.user.id);
+                        if (!context.mounted) return;
+                        setState(() {
+                          _sending = false;
+                          _sent = true;
+                        });
+                        ScaffoldMessenger.of(context)
+                          ..clearSnackBars()
+                          ..showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                  'Permintaan pertemanan dikirim ke ${widget.user.name}.'),
+                              backgroundColor: context.colors.primary,
+                              behavior: SnackBarBehavior.floating,
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                      } catch (e) {
+                        if (!context.mounted) return;
+                        setState(() => _sending = false);
+                        ScaffoldMessenger.of(context)
+                          ..clearSnackBars()
+                          ..showSnackBar(
+                            SnackBar(
+                              content: Text('Gagal kirim permintaan: $e'),
+                              backgroundColor: context.colors.negative,
+                              behavior: SnackBarBehavior.floating,
+                              duration: const Duration(seconds: 4),
+                            ),
+                          );
+                      }
+                    },
             ),
         ],
       ),
