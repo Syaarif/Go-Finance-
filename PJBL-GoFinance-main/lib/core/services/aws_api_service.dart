@@ -217,13 +217,17 @@ class AwsApiService {
     }
   }
 
-  Future<List<dynamic>> getChatMessages(String friendId) async {
+  Future<List<dynamic>> getChatMessages(
+    String friendId, {
+    int? afterId,
+  }) async {
+    var uri = Uri.parse(
+        '${AwsConfig.apiBaseUrl}/chats/${Uri.encodeComponent(friendId)}');
+    if (afterId != null && afterId > 0) {
+      uri = uri.replace(queryParameters: {'after_id': afterId.toString()});
+    }
     final res = await http
-        .get(
-          Uri.parse(
-              '${AwsConfig.apiBaseUrl}/chats/${Uri.encodeComponent(friendId)}'),
-          headers: await _authHeaders(),
-        )
+        .get(uri, headers: await _authHeaders())
         .timeout(const Duration(seconds: 12));
     if (res.statusCode == 200) {
       final decoded = jsonDecode(res.body);
@@ -235,7 +239,7 @@ class AwsApiService {
     throw Exception('Gagal memuat chat (${res.statusCode}): ${res.body}');
   }
 
-  Future<void> sendChatMessage({
+  Future<JsonMap> sendChatMessage({
     required String friendId,
     required String message,
     String messageType = 'text',
@@ -258,6 +262,11 @@ class AwsApiService {
     }
     if (res.statusCode != 201 && res.statusCode != 200) {
       throw Exception('Gagal mengirim pesan (${res.statusCode}): ${res.body}');
+    }
+    try {
+      return Map<String, dynamic>.from(jsonDecode(res.body) as Map);
+    } catch (_) {
+      return {};
     }
   }
 

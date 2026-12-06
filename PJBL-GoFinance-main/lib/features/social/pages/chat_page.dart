@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
@@ -18,25 +19,71 @@ class ChatPage extends StatefulWidget {
   State<ChatPage> createState() => _ChatPageState();
 }
 
-class _ChatPageState extends State<ChatPage> {
+class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final _ctrl = TextEditingController();
   final _scroll = ScrollController();
+  Timer? _pollTimer;
   bool _isSending = false;
   bool _isLoading = true;
+  bool _isPolling = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadChat();
+    _startPolling();
   }
 
-  Future<void> _loadChat() async {
-    if (mounted) setState(() => _isLoading = true);
+  void _startPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(
+      const Duration(seconds: 3),
+      (_) => _loadChat(silent: true),
+    );
+  }
+
+  void _stopPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _loadChat(silent: true);
+      _startPolling();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _stopPolling();
+    }
+  }
+
+  bool get _isNearBottom {
+    if (!_scroll.hasClients) return true;
+    return _scroll.position.pixels >=
+        _scroll.position.maxScrollExtent - 100;
+  }
+
+  Future<void> _loadChat({bool silent = false}) async {
+    if (_isPolling) return;
+    _isPolling = true;
+    final shouldScroll = !silent || _isNearBottom;
+    if (!silent && mounted) setState(() => _isLoading = true);
     try {
-      await context.read<SocialProvider>().loadChat(widget.friend.id);
+      final hasNew = await context.read<SocialProvider>().loadChat(
+            widget.friend.id,
+            incremental: silent,
+          );
+      if (hasNew && shouldScroll) {
+        _scrollToBottom();
+      }
     } finally {
-      if (mounted) setState(() => _isLoading = false);
-      _scrollToBottom();
+      _isPolling = false;
+      if (!silent && mounted) {
+        setState(() => _isLoading = false);
+        _scrollToBottom();
+      }
     }
   }
 
@@ -82,6 +129,8 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    _stopPolling();
+    WidgetsBinding.instance.removeObserver(this);
     _ctrl.dispose();
     _scroll.dispose();
     super.dispose();

@@ -256,40 +256,89 @@ class SocialProvider extends ChangeNotifier {
     await refresh();
   }
 
-  /// Memuat pesan chat dari API, menandai pesan sebagai sudah dibaca.
-  Future<void> loadChat(String friendId) async {
+  /// Memuat pesan chat dari API (mendukung incremental `after_id`),
+  /// menandai pesan sebagai sudah dibaca, dan mengembalikan `true` jika ada pesan baru.
+  Future<bool> loadChat(String friendId, {bool incremental = true}) async {
     try {
-      final raw = await AwsApiService.instance.getChatMessages(friendId);
-      _chats[friendId] = raw.map((e) {
+      await _ensureIdentity();
+      final existing = _chats[friendId] ?? const <ChatMessageModel>[];
+      int? lastServerId;
+      if (incremental && existing.isNotEmpty) {
+        for (final msg in existing.reversed) {
+          final parsedId = int.tryParse(msg.id);
+          if (parsedId != null && parsedId > 0) {
+            lastServerId = parsedId;
+            break;
+          }
+        }
+      }
+
+      final raw = await AwsApiService.instance.getChatMessages(
+        friendId,
+        afterId: lastServerId,
+      );
+
+      final incoming = raw.map((e) {
         final m = Map<String, dynamic>.from(e as Map);
-        final senderId = m['sender_user_id'].toString();
+        final senderId = (m['sender_user_id'] ?? '').toString();
         final type = switch (m['message_type']?.toString()) {
           'saving_invite' => ChatMessageType.savingInvite,
           'loan_notice' => ChatMessageType.loanNotice,
           _ => ChatMessageType.text,
         };
+        final isMine = (senderId == _myUserId && _myUserId.isNotEmpty) ||
+            (senderId == _myRdsUserId && _myRdsUserId.isNotEmpty);
         return ChatMessageModel(
           id: m['id'].toString(),
           senderId: senderId,
-          receiverId: m['receiver_user_id'].toString(),
-          message: m['message'].toString(),
+          receiverId: (m['receiver_user_id'] ?? '').toString(),
+          message: (m['message'] ?? '').toString(),
           type: type,
           createdAt:
               DateTime.tryParse(m['created_at']?.toString() ?? '') ??
                   DateTime.now(),
           isRead: m['is_read'] == 1 || m['is_read'] == true,
-          isMine: senderId == _myUserId,
+          isMine: isMine,
         );
       }).toList();
 
+      bool hasNewMessages = false;
+      if (lastServerId != null) {
+        if (incoming.isNotEmpty) {
+          final merged = List<ChatMessageModel>.from(existing)
+            ..removeWhere((m) =>
+                m.id.startsWith('local_') &&
+                incoming.any((n) => n.isMine && n.message == m.message));
+          final existingIds = merged.map((m) => m.id).toSet();
+          for (final msg in incoming) {
+            if (!existingIds.contains(msg.id)) {
+              merged.add(msg);
+              hasNewMessages = true;
+            }
+          }
+          _chats[friendId] = merged;
+        }
+      } else {
+        hasNewMessages = incoming.length != existing.length ||
+            (incoming.isNotEmpty &&
+                (existing.isEmpty || incoming.last.id != existing.last.id));
+        _chats[friendId] = incoming;
+      }
+
       // Update unread count
       final idx = _friends.indexWhere((f) => f.id == friendId);
-      if (idx != -1) {
+      final hadUnread = idx != -1 && _friends[idx].unreadCount > 0;
+      if (hadUnread) {
         _friends[idx] = _friends[idx].copyWith(unreadCount: 0);
       }
-      notifyListeners();
+
+      if (hasNewMessages || hadUnread || lastServerId == null) {
+        notifyListeners();
+      }
+      return hasNewMessages;
     } catch (e) {
       debugPrint('[SocialProvider] loadChat error: $e');
+      return false;
     }
   }
 
@@ -298,25 +347,35 @@ class SocialProvider extends ChangeNotifier {
     required String message,
     ChatMessageType type = ChatMessageType.text,
   }) async {
+    await _ensureIdentity();
     final typeStr = switch (type) {
       ChatMessageType.savingInvite => 'saving_invite',
       ChatMessageType.loanNotice => 'loan_notice',
       _ => 'text',
     };
-    await AwsApiService.instance.sendChatMessage(
+    final res = await AwsApiService.instance.sendChatMessage(
       friendId: friendId,
       message: message,
       messageType: typeStr,
     );
 
-    // Optimistic local append
+    final dataMap = res['data'] is Map
+        ? Map<String, dynamic>.from(res['data'] as Map)
+        : res;
+    final serverId = dataMap['id']?.toString();
+    final createdAt =
+        DateTime.tryParse(dataMap['created_at']?.toString() ?? '') ??
+            DateTime.now();
+
     final local = ChatMessageModel(
-      id: 'local_${DateTime.now().millisecondsSinceEpoch}',
-      senderId: _myUserId,
+      id: (serverId != null && serverId.isNotEmpty)
+          ? serverId
+          : 'local_${DateTime.now().millisecondsSinceEpoch}',
+      senderId: _myRdsUserId.isNotEmpty ? _myRdsUserId : _myUserId,
       receiverId: friendId,
       message: message,
       type: type,
-      createdAt: DateTime.now(),
+      createdAt: createdAt,
       isMine: true,
     );
     _chats[friendId] = [...(_chats[friendId] ?? []), local];
