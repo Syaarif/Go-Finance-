@@ -24,6 +24,7 @@ class SocialProvider extends ChangeNotifier {
   String? _error;
   String? _searchError;
   String _myUserId = '';
+  String _myRdsUserId = '';
   String _myEmail = '';
 
   List<AppUserProfile> get friends => List.unmodifiable(_friends);
@@ -98,11 +99,28 @@ class SocialProvider extends ChangeNotifier {
 
   String get myUserId => _myUserId;
 
+  Future<void> _ensureIdentity() async {
+    if (_myUserId.isEmpty || _myEmail.isEmpty) {
+      final token = await AwsAuthService.instance.getToken();
+      if (token != null && token.isNotEmpty) {
+        _myUserId = _extractSubFromToken(token);
+        _myEmail = _extractEmailFromToken(token);
+      }
+    }
+    if (_myRdsUserId.isEmpty) {
+      try {
+        final profile = await AwsApiService.instance.getMyProfile();
+        _myRdsUserId = (profile['user_id'] ?? profile['id'] ?? '').toString();
+      } catch (_) {}
+    }
+  }
+
   Future<void> refresh() async {
     _isLoading = true;
     _error = null;
     notifyListeners();
     try {
+      await _ensureIdentity();
       final rawFriends = await AwsApiService.instance.getFriends();
       _friends = rawFriends
           .map((e) => AppUserProfile.fromJson(Map<String, dynamic>.from(e as Map)))
@@ -126,11 +144,15 @@ class SocialProvider extends ChangeNotifier {
         final m = Map<String, dynamic>.from(e as Map);
         final senderId =
             (m['sender_user_id'] ?? m['user_id'] ?? '').toString();
+        final senderEmail =
+            (m['sender_email'] ?? m['email'] ?? '').toString().trim().toLowerCase();
         final receiverId =
             (m['receiver_user_id'] ?? _myUserId).toString();
-        final isIncoming = m['receiver_user_id'] == null
-            ? true
-            : (receiverId == _myUserId);
+        final isMineAsSender =
+            (senderId.isNotEmpty &&
+                (senderId == _myUserId || senderId == _myRdsUserId)) ||
+            (_myEmail.isNotEmpty && senderEmail == _myEmail);
+        final isIncoming = !isMineAsSender;
         requests.add(FriendRequestModel(
           id: (m['id'] ?? m['request_id'] ?? '').toString(),
           fromUser: AppUserProfile(
@@ -187,6 +209,7 @@ class SocialProvider extends ChangeNotifier {
               AppUserProfile.fromJson(Map<String, dynamic>.from(e as Map)))
           .where((u) =>
               u.id != _myUserId &&
+              u.id != _myRdsUserId &&
               (_myEmail.isEmpty || u.email.trim().toLowerCase() != _myEmail))
           .toList();
     } catch (e) {

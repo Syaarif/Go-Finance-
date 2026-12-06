@@ -225,21 +225,23 @@ class _ReviewReceiptPageState extends State<ReviewReceiptPage> {
     final messenger = ScaffoldMessenger.of(context);
     final primaryColor = context.colors.primary;
     Navigator.of(context).popUntil((route) => route.isFirst);
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(l10n.receiptTransactionSaved(_merchant)),
-        backgroundColor: primaryColor,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 6),
-        action: SnackBarAction(
-          label: 'Urungkan',
-          textColor: Colors.white,
-          onPressed: () {
-            provider.undoTransaction(tx);
-          },
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(l10n.receiptTransactionSaved(_merchant)),
+          backgroundColor: primaryColor,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 3),
+          action: SnackBarAction(
+            label: 'Urungkan',
+            textColor: Colors.white,
+            onPressed: () {
+              provider.undoTransaction(tx);
+            },
+          ),
         ),
-      ),
-    );
+      );
   }
 
   @override

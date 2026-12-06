@@ -247,15 +247,18 @@ class _CashflowDetailPageState extends State<CashflowDetailPage> {
                       final ok = provider.undoTransaction(tx);
                       Navigator.pop(context);
                       if (ok) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Pencatatan "${tx.title}" dibatalkan & saldo dikembalikan.',
+                        ScaffoldMessenger.of(context)
+                          ..clearSnackBars()
+                          ..showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Pencatatan "${tx.title}" dibatalkan & saldo dikembalikan.',
+                              ),
+                              backgroundColor: colors.primary,
+                              behavior: SnackBarBehavior.floating,
+                              duration: const Duration(seconds: 3),
                             ),
-                            backgroundColor: colors.primary,
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
+                          );
                       }
                     },
                     icon: Icon(

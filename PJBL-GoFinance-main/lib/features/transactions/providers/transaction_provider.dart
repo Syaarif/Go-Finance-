@@ -9,6 +9,7 @@ class TransactionProvider extends ChangeNotifier {
   static const String _keySaldoAktif = 'gf_saldo_aktif_v1';
   static const String _keySaldoTabungan = 'gf_saldo_tabungan_v1';
   static const String _keyTransactions = 'gf_transactions_json_v1';
+  static const String _keyDeletedTxKeys = 'gf_deleted_tx_keys_v1';
 
   double _saldoAktif = 0.0;
   double _saldoTabungan = 0.0;
@@ -16,6 +17,7 @@ class TransactionProvider extends ChangeNotifier {
   List<TransactionModel> _all = [];
   final List<TransactionModel> _undoHistory = [];
   final Set<String> _cancelledIds = {};
+  final Set<String> _deletedTxKeys = {};
   bool _isLoaded = false;
   bool _isSyncing = false;
   String? _lastSyncError;
@@ -59,6 +61,9 @@ class TransactionProvider extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       _saldoAktif = prefs.getDouble(_keySaldoAktif) ?? 0.0;
       _saldoTabungan = prefs.getDouble(_keySaldoTabungan) ?? 0.0;
+      _deletedTxKeys
+        ..clear()
+        ..addAll(prefs.getStringList(_keyDeletedTxKeys) ?? const []);
 
       final jsonStr = prefs.getString(_keyTransactions);
       if (jsonStr != null && jsonStr.isNotEmpty) {
@@ -110,9 +115,9 @@ class TransactionProvider extends ChangeNotifier {
         }
       }
 
-      // 3. Ambil daftar transaksi dari RDS
+      // 3. Ambil daftar transaksi dari RDS (kecualikan yang sudah dihapus user)
       final rawTx = await AwsApiService.instance.getTransactions();
-      _all = rawTx.map((item) {
+      final parsed = rawTx.map((item) {
         final map = Map<String, dynamic>.from(item as Map);
         final typeStr = (map['type'] ?? 'expense').toString();
         final isIncome = typeStr == 'income' || typeStr == 'pemasukan';
@@ -145,7 +150,11 @@ class TransactionProvider extends ChangeNotifier {
               DateTime.now(),
           note: rawNote,
         );
+      }).where((tx) {
+        return !_deletedTxKeys.contains(tx.id) &&
+            !_deletedTxKeys.contains(_txSignature(tx));
       }).toList();
+      _all = parsed;
 
       await _saveToStorage();
     } catch (e) {
@@ -165,13 +174,18 @@ class TransactionProvider extends ChangeNotifier {
     _all = [];
     _undoHistory.clear();
     _cancelledIds.clear();
+    _deletedTxKeys.clear();
     _lastSyncError = null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_keySaldoAktif);
     await prefs.remove(_keySaldoTabungan);
     await prefs.remove(_keyTransactions);
+    await prefs.remove(_keyDeletedTxKeys);
     notifyListeners();
   }
+
+  String _txSignature(TransactionModel tx) =>
+      '${tx.type.name}|${tx.amount.toStringAsFixed(0)}|${tx.title.trim().toLowerCase()}|${tx.date.year}-${tx.date.month}-${tx.date.day}';
 
   Future<void> _saveToStorage() async {
     try {
@@ -180,6 +194,7 @@ class TransactionProvider extends ChangeNotifier {
       await prefs.setDouble(_keySaldoTabungan, _saldoTabungan);
       final jsonList = _all.map((t) => t.toJson()).toList();
       await prefs.setString(_keyTransactions, jsonEncode(jsonList));
+      await prefs.setStringList(_keyDeletedTxKeys, _deletedTxKeys.toList());
     } catch (e) {
       debugPrint('[TransactionProvider] Gagal menyimpan ke storage: $e');
     }
@@ -284,6 +299,8 @@ class TransactionProvider extends ChangeNotifier {
 
   void addTransaction(TransactionModel tx) {
     _cancelledIds.remove(tx.id);
+    _deletedTxKeys.remove(tx.id);
+    _deletedTxKeys.remove(_txSignature(tx));
     _all = [tx, ..._all];
     _undoHistory.add(tx);
     if (_undoHistory.length > 20) {
@@ -321,6 +338,8 @@ class TransactionProvider extends ChangeNotifier {
     if (idx == -1) return false;
 
     final removed = _all[idx];
+    _deletedTxKeys.add(removed.id);
+    _deletedTxKeys.add(_txSignature(removed));
     _all = List<TransactionModel>.from(_all)..removeAt(idx);
     if (removed.type == TransactionType.pemasukan) {
       _saldoAktif -= removed.amount;

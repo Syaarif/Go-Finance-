@@ -68,13 +68,13 @@ class _BillsPageState extends State<BillsPage> {
 
     if (!context.mounted) return;
     ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
+      ..clearSnackBars()
       ..showSnackBar(
         SnackBar(
           content: Text(l10n.billPaidSuccess(billName, formattedAmount)),
           backgroundColor: context.colors.primary,
           behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 5),
+          duration: const Duration(seconds: 3),
           action: SnackBarAction(
             label: l10n.undoAction,
             textColor: Colors.white,

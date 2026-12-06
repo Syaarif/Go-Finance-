@@ -12,9 +12,9 @@ import 'package:go_finance/features/transactions/models/transaction_model.dart';
 
 class ReceiptAnalysisService {
   static const List<String> _geminiModels = [
-    'gemini-flash-lite-latest',
-    'gemini-3.1-flash-lite',
-    'gemini-3.8-flash',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-2.0-flash',
   ];
 
   /// Memindai foto struk menggunakan Gemini Vision API (dengan fallback OCR lokal).
@@ -406,24 +406,27 @@ Aturan:
     final merchant = _extractMerchant(lines);
     final amount = _extractAmount(lines);
     final date = _extractDate(lines);
-    final missingFields = <String>[
-      if (merchant == null) 'nama toko',
-      if (amount == null) 'total pembayaran',
-      if (date == null) 'tanggal',
-    ];
 
-    if (merchant == null || amount == null || date == null) {
+    if (amount == null) {
+      final missingFields = <String>[
+        if (merchant == null) 'nama toko',
+        'total pembayaran',
+        if (date == null) 'tanggal',
+      ];
       throw ReceiptAnalysisException(
         'Belum berhasil membaca ${missingFields.join(', ')}. '
         'Coba foto ulang atau pilih gambar yang lebih jelas.',
       );
     }
 
+    final resolvedMerchant = merchant ?? 'Transaksi Struk';
+    final resolvedDate = date ?? DateTime.now();
+
     return ReceiptAnalysisModel(
-      merchant: merchant,
+      merchant: resolvedMerchant,
       amount: amount,
-      date: date,
-      category: _inferCategory(merchant),
+      date: resolvedDate,
+      category: _inferCategory(resolvedMerchant),
     );
   }
 

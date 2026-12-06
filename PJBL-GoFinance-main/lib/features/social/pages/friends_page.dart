@@ -707,13 +707,41 @@ class _SearchResultTileState extends State<_SearchResultTile> {
             )
           else
             _SmallButton(
-              label: 'Tambah',
+              label: widget.user.friendshipStatus == 'pending_received'
+                  ? 'Masuk'
+                  : 'Tambah',
               color: context.colors.primary,
               onTap: () async {
-                await context
-                    .read<SocialProvider>()
-                    .sendFriendRequest(widget.user.id);
-                setState(() => _sent = true);
+                try {
+                  await context
+                      .read<SocialProvider>()
+                      .sendFriendRequest(widget.user.id);
+                  if (!context.mounted) return;
+                  setState(() => _sent = true);
+                  ScaffoldMessenger.of(context)
+                    ..clearSnackBars()
+                    ..showSnackBar(
+                      SnackBar(
+                        content: Text(
+                            'Permintaan pertemanan dikirim ke ${widget.user.name}.'),
+                        backgroundColor: context.colors.primary,
+                        behavior: SnackBarBehavior.floating,
+                        duration: const Duration(seconds: 2),
+                      ),
+                    );
+                } catch (e) {
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context)
+                    ..clearSnackBars()
+                    ..showSnackBar(
+                      SnackBar(
+                        content: Text('Gagal kirim permintaan: $e'),
+                        backgroundColor: context.colors.negative,
+                        behavior: SnackBarBehavior.floating,
+                        duration: const Duration(seconds: 3),
+                      ),
+                    );
+                }
               },
             ),
         ],

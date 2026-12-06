@@ -234,21 +234,23 @@ class _ReceiptResultDialogState extends State<ReceiptResultDialog> {
     final messenger = ScaffoldMessenger.of(context);
     final primaryColor = context.colors.primary;
     Navigator.of(context).popUntil((route) => route.isFirst);
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text('$_merchant berhasil ditambahkan ke Pengeluaran.'),
-        backgroundColor: primaryColor,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 6),
-        action: SnackBarAction(
-          label: 'Urungkan',
-          textColor: Colors.white,
-          onPressed: () {
-            provider.undoTransaction(tx);
-          },
+    messenger
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('$_merchant berhasil ditambahkan ke Pengeluaran.'),
+          backgroundColor: primaryColor,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 3),
+          action: SnackBarAction(
+            label: 'Urungkan',
+            textColor: Colors.white,
+            onPressed: () {
+              provider.undoTransaction(tx);
+            },
+          ),
         ),
-      ),
-    );
+      );
   }
 
   @override

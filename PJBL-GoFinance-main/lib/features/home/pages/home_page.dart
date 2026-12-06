@@ -81,21 +81,23 @@ class _HomePageState extends State<HomePage>
     );
     if (tx != null && mounted) {
       provider.addTransaction(tx);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${tx.title} berhasil dicatat.'),
-          backgroundColor: context.colors.primary,
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 6),
-          action: SnackBarAction(
-            label: 'Urungkan',
-            textColor: Colors.white,
-            onPressed: () {
-              provider.undoTransaction(tx);
-            },
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('${tx.title} berhasil dicatat.'),
+            backgroundColor: context.colors.primary,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 3),
+            action: SnackBarAction(
+              label: 'Urungkan',
+              textColor: Colors.white,
+              onPressed: () {
+                provider.undoTransaction(tx);
+              },
+            ),
           ),
-        ),
-      );
+        );
     }
   }
 

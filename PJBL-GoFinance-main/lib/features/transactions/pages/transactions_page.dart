@@ -117,21 +117,23 @@ class _TransactionsViewState extends State<_TransactionsView>
       if (tx != null) {
         provider.addTransaction(tx);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('${tx.title} berhasil dicatat.'),
-              backgroundColor: context.colors.primary,
-              behavior: SnackBarBehavior.floating,
-              duration: const Duration(seconds: 6),
-              action: SnackBarAction(
-                label: 'Urungkan',
-                textColor: Colors.white,
-                onPressed: () {
-                  provider.undoTransaction(tx);
-                },
+          ScaffoldMessenger.of(context)
+            ..clearSnackBars()
+            ..showSnackBar(
+              SnackBar(
+                content: Text('${tx.title} berhasil dicatat.'),
+                backgroundColor: context.colors.primary,
+                behavior: SnackBarBehavior.floating,
+                duration: const Duration(seconds: 3),
+                action: SnackBarAction(
+                  label: 'Urungkan',
+                  textColor: Colors.white,
+                  onPressed: () {
+                    provider.undoTransaction(tx);
+                  },
+                ),
               ),
-            ),
-          );
+            );
         }
       }
     });
@@ -749,21 +751,23 @@ class _TransactionTileState extends State<_TransactionTile>
         HapticFeedback.mediumImpact();
         final provider = context.read<TransactionProvider>();
         provider.undoTransaction(tx);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Transaksi "${tx.title}" dihapus.'),
-            backgroundColor: context.colors.primary,
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 5),
-            action: SnackBarAction(
-              label: 'Urungkan',
-              textColor: Colors.white,
-              onPressed: () {
-                provider.addTransaction(tx);
-              },
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              content: Text('Transaksi "${tx.title}" dihapus.'),
+              backgroundColor: context.colors.primary,
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 3),
+              action: SnackBarAction(
+                label: 'Urungkan',
+                textColor: Colors.white,
+                onPressed: () {
+                  provider.addTransaction(tx);
+                },
+              ),
             ),
-          ),
-        );
+          );
       },
       child: GestureDetector(
       onTapDown: (_) => _pressCtrl.reverse(),
@@ -937,23 +941,25 @@ class _TransactionDetailSheet extends StatelessWidget {
                     final ok = provider.undoTransaction(tx);
                     Navigator.pop(context);
                     if (ok) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            'Transaksi "${tx.title}" dihapus & saldo dikembalikan.',
+                      ScaffoldMessenger.of(context)
+                        ..clearSnackBars()
+                        ..showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Transaksi "${tx.title}" dihapus & saldo dikembalikan.',
+                            ),
+                            backgroundColor: context.colors.primary,
+                            behavior: SnackBarBehavior.floating,
+                            duration: const Duration(seconds: 3),
+                            action: SnackBarAction(
+                              label: 'Urungkan',
+                              textColor: Colors.white,
+                              onPressed: () {
+                                provider.addTransaction(tx);
+                              },
+                            ),
                           ),
-                          backgroundColor: context.colors.primary,
-                          behavior: SnackBarBehavior.floating,
-                          duration: const Duration(seconds: 5),
-                          action: SnackBarAction(
-                            label: 'Urungkan',
-                            textColor: Colors.white,
-                            onPressed: () {
-                              provider.addTransaction(tx);
-                            },
-                          ),
-                        ),
-                      );
+                        );
                     }
                   },
                   icon: Icon(
