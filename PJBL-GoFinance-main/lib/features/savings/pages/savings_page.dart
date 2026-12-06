@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:go_finance/core/theme/app_colors.dart';
@@ -8,6 +9,7 @@ import 'package:go_finance/core/widgets/bottom_nav_bar.dart';
 import 'package:go_finance/features/savings/models/savings_target.dart';
 import 'package:go_finance/features/savings/pages/create_savings_target_page.dart';
 import 'package:go_finance/features/savings/providers/savings_provider.dart';
+import 'package:go_finance/features/transactions/providers/transaction_provider.dart';
 import 'package:go_finance/l10n/generated/app_localizations.dart';
 
 class SavingsPage extends StatelessWidget {
@@ -366,64 +368,377 @@ class _SavingHabitCard extends StatelessWidget {
 
   const _SavingHabitCard({required this.target});
 
+  void _openDailyCheckIn(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _DailyCheckInSheet(initialTarget: target),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final savings = context.watch<SavingsProvider>();
+    final checkedToday = savings.hasCheckedInToday;
+    final streak = savings.currentStreak;
     final interval = target.intervalDays == 1
         ? l10n.everyDay
         : target.intervalDays == 7
             ? l10n.everyWeek
             : l10n.everyDays(target.intervalDays);
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.lg,
-        vertical: AppSpacing.md,
-      ),
-      decoration: BoxDecoration(
-        color: context.colors.surface,
-        border: Border.all(
-          color: context.colors.border,
-          width: AppSpacing.borderThin,
-        ),
+
+    return Material(
+      color: context.colors.surface,
+      borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+      child: InkWell(
+        key: const Key('btn_daily_savings_checkin'),
         borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: AppSpacing.billIconCircleSize / 2,
-            backgroundColor: context.colors.todayFill,
-            child: Icon(Icons.local_fire_department_rounded,
-                color: context.colors.warningText,
-                size: AppSpacing.billIconSize),
+        onTap: () => _openDailyCheckIn(context),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.lg,
+            vertical: AppSpacing.md,
           ),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  l10n.savingHabitTitle,
-                  style: AppTextStyles.billName.copyWith(
-                    color: context.colors.textPrimary,
+          decoration: BoxDecoration(
+            border: Border.all(
+              color: checkedToday
+                  ? context.colors.primary.withValues(alpha: 0.45)
+                  : context.colors.border,
+              width: AppSpacing.borderThin,
+            ),
+            borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+          ),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: AppSpacing.billIconCircleSize / 2,
+                backgroundColor: checkedToday
+                    ? context.colors.softSurface
+                    : context.colors.todayFill,
+                child: Icon(
+                  checkedToday
+                      ? Icons.check_circle_rounded
+                      : Icons.local_fire_department_rounded,
+                  color: checkedToday
+                      ? context.colors.primaryText
+                      : context.colors.warningText,
+                  size: AppSpacing.billIconSize,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.savingHabitTitle,
+                      style: AppTextStyles.billName.copyWith(
+                        color: context.colors.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      checkedToday
+                          ? 'Sudah check-in hari ini · Streak $streak hari'
+                          : streak > 0
+                              ? '${l10n.checkInNotDone} · Streak $streak hari'
+                              : l10n.checkInNotDone,
+                      style: AppTextStyles.billMeta.copyWith(
+                        color: checkedToday
+                            ? context.colors.primaryText
+                            : context.colors.mutedText,
+                      ),
+                    ),
+                    Text(
+                      l10n.targetPrefix(interval),
+                      style: AppTextStyles.billMeta.copyWith(
+                        color: context.colors.primaryText,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: checkedToday
+                      ? context.colors.softSurface
+                      : context.colors.primary,
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+                ),
+                child: Text(
+                  checkedToday ? 'Tambah' : 'Check-in',
+                  style: AppTextStyles.sectionAction.copyWith(
+                    color: checkedToday
+                        ? context.colors.primaryText
+                        : Colors.white,
                   ),
                 ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DailyCheckInSheet extends StatefulWidget {
+  final SavingsTarget initialTarget;
+
+  const _DailyCheckInSheet({required this.initialTarget});
+
+  @override
+  State<_DailyCheckInSheet> createState() => _DailyCheckInSheetState();
+}
+
+class _DailyCheckInSheetState extends State<_DailyCheckInSheet> {
+  late String _selectedTargetId;
+  final _amountCtrl = TextEditingController();
+  bool _submitting = false;
+  String? _error;
+
+  static const List<int> _quickAmounts = [10000, 25000, 50000, 100000];
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedTargetId = widget.initialTarget.id;
+  }
+
+  @override
+  void dispose() {
+    _amountCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final amount = double.tryParse(
+      _amountCtrl.text.replaceAll(RegExp(r'[^0-9]'), ''),
+    );
+    if (amount == null || amount <= 0) {
+      setState(() => _error = 'Masukkan nominal tabungan lebih dari Rp 0');
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+
+    TransactionProvider? txProvider;
+    try {
+      txProvider = context.read<TransactionProvider>();
+    } catch (_) {
+      txProvider = null;
+    }
+
+    final ok = await context.read<SavingsProvider>().dailyCheckIn(
+          targetId: _selectedTargetId,
+          amount: amount,
+          txProvider: txProvider,
+        );
+
+    if (!mounted) return;
+    if (!ok) {
+      setState(() {
+        _submitting = false;
+        _error = 'Saldo aktif tidak mencukupi untuk setoran ini.';
+      });
+      return;
+    }
+
+    final formatted = NumberFormat.decimalPattern('id').format(amount.round());
+    Navigator.of(context).pop();
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('Check-in berhasil! Rp $formatted masuk ke tabungan.'),
+          backgroundColor: context.colors.primary,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 3),
+        ),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final targets = context.watch<SavingsProvider>().targets;
+    TransactionProvider? txProvider;
+    try {
+      txProvider = context.watch<TransactionProvider>();
+    } catch (_) {
+      txProvider = null;
+    }
+    final fmt = NumberFormat.decimalPattern('id');
+
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          color: context.colors.surface,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(AppSpacing.radiusSheet),
+          ),
+        ),
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.pageHorizontal,
+          AppSpacing.md,
+          AppSpacing.pageHorizontal,
+          AppSpacing.xl,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: context.colors.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              Text(
+                'Check-in Harian Tabungan',
+                style: AppTextStyles.sheetTitle.copyWith(
+                  color: context.colors.textPrimary,
+                ),
+              ),
+              if (txProvider != null) ...[
+                const SizedBox(height: AppSpacing.xs),
                 Text(
-                  l10n.checkInNotDone,
-                  style: AppTextStyles.billMeta.copyWith(
+                  'Saldo aktif tersedia: Rp ${fmt.format(txProvider.saldoAktif.round())}',
+                  style: AppTextStyles.footnote.copyWith(
                     color: context.colors.mutedText,
                   ),
                 ),
-                Text(l10n.targetPrefix(interval),
-                    style: AppTextStyles.billMeta.copyWith(
-                      color: context.colors.primaryText,
-                      fontWeight: FontWeight.w600,
-                    )),
               ],
-            ),
+              if (targets.length > 1) ...[
+                const SizedBox(height: AppSpacing.md),
+                DropdownButtonFormField<String>(
+                  value: _selectedTargetId,
+                  decoration: InputDecoration(
+                    labelText: 'Pilih Target Tabungan',
+                    filled: true,
+                    fillColor: context.colors.canvas,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                      borderSide: BorderSide(color: context.colors.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                      borderSide: BorderSide(color: context.colors.border),
+                    ),
+                  ),
+                  items: targets
+                      .map((t) => DropdownMenuItem(
+                            value: t.id,
+                            child: Text(t.name),
+                          ))
+                      .toList(),
+                  onChanged: (val) {
+                    if (val != null) setState(() => _selectedTargetId = val);
+                  },
+                ),
+              ],
+              const SizedBox(height: AppSpacing.md),
+              Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                children: _quickAmounts
+                    .map(
+                      (amt) => ActionChip(
+                        label: Text('Rp ${fmt.format(amt)}'),
+                        backgroundColor: context.colors.softSurface,
+                        labelStyle: AppTextStyles.footnote.copyWith(
+                          color: context.colors.primaryText,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        side: BorderSide(color: context.colors.border),
+                        onPressed: () {
+                          _amountCtrl.text = amt.toString();
+                        },
+                      ),
+                    )
+                    .toList(),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              TextField(
+                controller: _amountCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                style: AppTextStyles.inputText.copyWith(
+                  color: context.colors.textPrimary,
+                ),
+                decoration: InputDecoration(
+                  labelText: 'Nominal Setoran Tabungan',
+                  prefixText: 'Rp ',
+                  filled: true,
+                  fillColor: context.colors.canvas,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                    borderSide: BorderSide(color: context.colors.border),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                    borderSide: BorderSide(color: context.colors.border),
+                  ),
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  _error!,
+                  style: AppTextStyles.footnote.copyWith(
+                    color: context.colors.negative,
+                  ),
+                ),
+              ],
+              const SizedBox(height: AppSpacing.lg),
+              SizedBox(
+                width: double.infinity,
+                height: AppSpacing.buttonHeight,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: context.colors.primary,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                    ),
+                  ),
+                  onPressed: _submitting ? null : _submit,
+                  child: _submitting
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text(
+                          'Check-in & Masukkan ke Tabungan',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                ),
+              ),
+            ],
           ),
-          Icon(Icons.chevron_right_rounded,
-              color: context.colors.primaryText, size: AppSpacing.navIconSize),
-        ],
+        ),
       ),
     );
   }
@@ -437,6 +752,8 @@ class _MonthlyActivity extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final locale = Localizations.localeOf(context).toString();
     final now = DateTime.now();
+    final savings = context.watch<SavingsProvider>();
+    final checkedDays = savings.checkedInDaysForMonth(now.year, now.month);
     final firstWeekday = DateTime(now.year, now.month, 1).weekday % 7;
     final daysInMonth = DateUtils.getDaysInMonth(now.year, now.month);
     final month = DateFormat('MMMM yyyy', locale).format(now);
@@ -458,24 +775,30 @@ class _MonthlyActivity extends StatelessWidget {
     }
     for (var day = 1; day <= daysInMonth; day++) {
       final isToday = day == now.day;
+      final isChecked = checkedDays.contains(day);
       cells.add(Center(
         child: Container(
           width: AppSpacing.calendarDaySize,
           height: AppSpacing.calendarDaySize,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: isToday
-                ? context.colors.todayFill
-                : context.colors.canvas.withValues(alpha: 0),
+            color: isChecked
+                ? context.colors.primary
+                : isToday
+                    ? context.colors.todayFill
+                    : context.colors.canvas.withValues(alpha: 0),
             shape: BoxShape.circle,
-            border:
-                isToday ? Border.all(color: context.colors.todayRing) : null,
+            border: isToday && !isChecked
+                ? Border.all(color: context.colors.todayRing)
+                : null,
           ),
           child: Text('$day',
-              style: (isToday
+              style: ((isToday || isChecked)
                       ? AppTextStyles.calendarDayBold
                       : AppTextStyles.calendarDay)
-                  .copyWith(color: context.colors.textPrimary)),
+                  .copyWith(
+                color: isChecked ? Colors.white : context.colors.textPrimary,
+              )),
         ),
       ));
     }
@@ -530,9 +853,13 @@ class _MonthlyActivity extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
-            l10n.noMonthlyCheckIn,
+            checkedDays.isEmpty
+                ? l10n.noMonthlyCheckIn
+                : '${checkedDays.length} hari check-in tabungan bulan ini',
             style: AppTextStyles.footnote.copyWith(
-              color: context.colors.mutedText,
+              color: checkedDays.isEmpty
+                  ? context.colors.mutedText
+                  : context.colors.primaryText,
             ),
           ),
         ],

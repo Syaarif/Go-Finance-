@@ -31,6 +31,7 @@ class _ReceiptResultDialogState extends State<ReceiptResultDialog> {
   late double _amount;
   late TransactionCategory _category;
   late DateTime _date;
+  late String _description;
 
   @override
   void initState() {
@@ -39,6 +40,7 @@ class _ReceiptResultDialogState extends State<ReceiptResultDialog> {
     _amount = widget.result.amount;
     _category = widget.result.category;
     _date = widget.result.date;
+    _description = (widget.result.summary ?? '').trim();
   }
 
   Future<String?> _showTextEditor({
@@ -87,7 +89,7 @@ class _ReceiptResultDialogState extends State<ReceiptResultDialog> {
         ],
       ),
     );
-    controller.dispose();
+    Future.delayed(const Duration(milliseconds: 300), controller.dispose);
     return value;
   }
 
@@ -199,27 +201,40 @@ class _ReceiptResultDialogState extends State<ReceiptResultDialog> {
     if (selected != null) setState(() => _date = selected);
   }
 
+  Future<void> _editDescription() async {
+    final value = await _showTextEditor(
+      title: 'Deskripsi Tambahan',
+      initialValue: _description,
+    );
+    if (value != null) {
+      setState(() => _description = value.trim());
+    }
+  }
+
   String _buildItemsAttachment() {
     final items = widget.result.items;
     if (items.isEmpty) {
-      return widget.result.summary ?? _category.label;
+      return _description.isNotEmpty ? _description : _category.label;
     }
-    return items
+    final itemsText = items
         .map((item) {
           final qtyPrefix = item.qty > 1 ? '${item.qty}x ' : '';
           return '$qtyPrefix${item.name} (${item.category.shortLabel})';
         })
         .join(', ');
+    return _description.isNotEmpty ? '$_description — $itemsText' : itemsText;
   }
 
   void _saveAndClose() {
     if (_merchant.trim().isEmpty || _amount <= 0) return;
 
     final attachedItems = _buildItemsAttachment();
+    final subtitleText =
+        _description.isNotEmpty ? _description : attachedItems;
     final tx = TransactionModel(
       id: 'receipt_${DateTime.now().microsecondsSinceEpoch}',
       title: _merchant,
-      subtitle: attachedItems,
+      subtitle: subtitleText,
       amount: _amount,
       type: TransactionType.pengeluaran,
       category: _category,
@@ -274,12 +289,18 @@ class _ReceiptResultDialogState extends State<ReceiptResultDialog> {
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
-        child: SingleChildScrollView(
+        child: Padding(
           padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
               Row(
                 children: [
                   Container(
@@ -345,6 +366,15 @@ class _ReceiptResultDialogState extends State<ReceiptResultDialog> {
                 leadingIcon: Icons.calendar_today_outlined,
                 onEdit: _editDate,
               ),
+              const SizedBox(height: 8),
+              _PopupFieldRow(
+                label: 'Deskripsi Tambahan',
+                value: _description.isNotEmpty
+                    ? _description
+                    : 'Tambah deskripsi (opsional)',
+                leadingIcon: Icons.notes_rounded,
+                onEdit: _editDescription,
+              ),
               if (widget.result.items.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(
@@ -383,25 +413,12 @@ class _ReceiptResultDialogState extends State<ReceiptResultDialog> {
                     ],
                   ),
                 ),
-              ] else if (widget.result.summary != null) ...[
-                const SizedBox(height: 10),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: colors.softSurface,
-                    borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-                  ),
-                  child: Text(
-                    widget.result.summary!,
-                    style: AppTextStyles.footnote.copyWith(
-                      color: colors.mutedText,
-                      fontSize: 10,
-                    ),
+              ],
+                    ],
                   ),
                 ),
-              ],
-              const SizedBox(height: 16),
+              ),
+              const SizedBox(height: 14),
               Row(
                 children: [
                   Expanded(
@@ -537,13 +554,18 @@ class _PopupFieldRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
-      decoration: BoxDecoration(
-        color: colors.canvas,
-        border: Border.all(color: colors.border),
+    return Material(
+      color: colors.canvas,
+      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      child: InkWell(
+        onTap: onEdit,
         borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-      ),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+          decoration: BoxDecoration(
+            border: Border.all(color: colors.border),
+            borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+          ),
       child: Row(
         children: [
           if (leadingIcon != null) ...[
@@ -585,6 +607,8 @@ class _PopupFieldRow extends StatelessWidget {
           ),
         ],
       ),
+    ),
+    ),
     );
   }
 }
