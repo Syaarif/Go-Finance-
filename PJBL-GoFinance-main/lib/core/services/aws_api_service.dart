@@ -217,6 +217,23 @@ class AwsApiService {
     }
   }
 
+  Future<void> removeFriend(String friendId) async {
+    final res = await http
+        .delete(
+          Uri.parse(
+              '${AwsConfig.apiBaseUrl}/friends/${Uri.encodeComponent(friendId)}'),
+          headers: await _authHeaders(),
+        )
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode == 200 || res.statusCode == 204) {
+      return;
+    }
+    if (res.statusCode == 404) {
+      throw Exception('Teman tidak ditemukan atau endpoint unfriend belum aktif.');
+    }
+    throw Exception('Gagal menghapus teman (${res.statusCode}): ${res.body}');
+  }
+
   Future<List<dynamic>> getChatMessages(
     String friendId, {
     int? afterId,

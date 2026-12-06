@@ -126,4 +126,11 @@ void main() {
     expect(userWithSub.id, 'sub-abc');
     expect(userWithSub.friendshipStatus, 'pending_sent');
   });
+
+  test('SocialProvider.unfriend menangani error HTTP dengan aman tanpa crash', () async {
+    final social = SocialProvider();
+    final ok = await social.unfriend('12');
+    expect(ok, isFalse);
+    expect(social.error, isNotNull);
+  });
 }

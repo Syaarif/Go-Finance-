@@ -7,6 +7,7 @@ import 'package:go_finance/core/theme/app_spacing.dart';
 import 'package:go_finance/core/theme/app_text_styles.dart';
 import 'package:go_finance/features/social/models/friend_models.dart';
 import 'package:go_finance/features/social/providers/social_provider.dart';
+import 'package:go_finance/features/social/pages/friends_page.dart';
 import 'package:go_finance/features/social/pages/shared_savings_page.dart';
 import 'package:go_finance/features/social/pages/peer_loans_page.dart';
 
@@ -182,7 +183,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             icon: Icon(Icons.more_vert_rounded,
                 color: context.colors.mutedText),
             color: context.colors.surface,
-            onSelected: (val) {
+            onSelected: (val) async {
               if (val == 'savings') {
                 Navigator.of(context).push(MaterialPageRoute(
                   builder: (_) =>
@@ -197,6 +198,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 Navigator.of(context).push(MaterialPageRoute(
                   builder: (_) => const PeerLoansPage(),
                 ));
+              } else if (val == 'unfriend') {
+                final ok = await confirmAndUnfriend(context, widget.friend);
+                if (ok && context.mounted) {
+                  Navigator.of(context).pop();
+                }
               }
             },
             itemBuilder: (_) => [
@@ -231,6 +237,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   Text('Lihat Pinjaman',
                       style: AppTextStyles.inputText.copyWith(
                           color: context.colors.textPrimary)),
+                ]),
+              ),
+              PopupMenuItem(
+                value: 'unfriend',
+                child: Row(children: [
+                  Icon(Icons.person_remove_outlined,
+                      color: context.colors.negative, size: 18),
+                  const SizedBox(width: 8),
+                  Text('Hapus Teman',
+                      style: AppTextStyles.inputText.copyWith(
+                          color: context.colors.negative)),
                 ]),
               ),
             ],

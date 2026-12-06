@@ -256,6 +256,28 @@ class SocialProvider extends ChangeNotifier {
     await refresh();
   }
 
+  /// Menghapus pertemanan (unfriend) tanpa menghapus riwayat pinjaman/tabungan bersama.
+  Future<bool> unfriend(String friendId) async {
+    _error = null;
+    try {
+      await AwsApiService.instance.removeFriend(friendId);
+      _friends.removeWhere((f) => f.id == friendId);
+      _previousUnread.remove(friendId);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _keyFriends,
+        jsonEncode(_friends.map((f) => f.toJson()).toList()),
+      );
+      notifyListeners();
+      return true;
+    } catch (e) {
+      _error = e.toString().replaceFirst('Exception: ', '');
+      debugPrint('[SocialProvider] unfriend error: $e');
+      notifyListeners();
+      return false;
+    }
+  }
+
   /// Memuat pesan chat dari API (mendukung incremental `after_id`),
   /// menandai pesan sebagai sudah dibaca, dan mengembalikan `true` jika ada pesan baru.
   Future<bool> loadChat(String friendId, {bool incremental = true}) async {

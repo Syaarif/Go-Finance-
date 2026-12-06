@@ -282,6 +282,79 @@ class _FriendsList extends StatelessWidget {
   }
 }
 
+/// Dialog konfirmasi bersama untuk menghapus teman (dipakai di FriendsPage & ChatPage).
+Future<bool> confirmAndUnfriend(
+  BuildContext context,
+  AppUserProfile friend,
+) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: ctx.colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+      ),
+      title: Text(
+        'Hapus Teman?',
+        style: AppTextStyles.sheetTitle.copyWith(
+          color: ctx.colors.textPrimary,
+        ),
+      ),
+      content: Text(
+        'Yakin ingin menghapus ${friend.name} dari daftar teman? Kamu tetap bisa menambahkannya kembali nanti, dan riwayat pinjaman/tabungan bersama tetap tersimpan.',
+        style: AppTextStyles.inputText.copyWith(
+          color: ctx.colors.mutedText,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text(
+            'Batal',
+            style: AppTextStyles.billMeta.copyWith(
+              color: ctx.colors.mutedText,
+            ),
+          ),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: ctx.colors.negative,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+            ),
+          ),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('Hapus Teman'),
+        ),
+      ],
+    ),
+  );
+
+  if (confirmed != true || !context.mounted) return false;
+
+  final social = context.read<SocialProvider>();
+  final ok = await social.unfriend(friend.id);
+  if (!context.mounted) return ok;
+
+  ScaffoldMessenger.of(context)
+    ..clearSnackBars()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? '${friend.name} dihapus dari daftar teman.'
+              : (social.error ?? 'Gagal menghapus teman.'),
+        ),
+        backgroundColor: ok ? context.colors.primary : context.colors.negative,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  return ok;
+}
+
 class _FriendTile extends StatelessWidget {
   final AppUserProfile friend;
   const _FriendTile({required this.friend});
@@ -348,10 +421,35 @@ class _FriendTile extends StatelessWidget {
                       fontWeight: FontWeight.bold),
                 ),
               ),
-              const SizedBox(width: AppSpacing.sm),
+              const SizedBox(width: AppSpacing.xs),
             ],
-            Icon(Icons.chevron_right_rounded,
-                color: context.colors.mutedText, size: 20),
+            PopupMenuButton<String>(
+              icon: Icon(Icons.more_vert_rounded,
+                  color: context.colors.mutedText, size: 20),
+              color: context.colors.surface,
+              onSelected: (val) async {
+                if (val == 'unfriend') {
+                  await confirmAndUnfriend(context, friend);
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'unfriend',
+                  child: Row(
+                    children: [
+                      Icon(Icons.person_remove_outlined,
+                          color: context.colors.negative, size: 18),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Hapus Teman',
+                        style: AppTextStyles.inputText
+                            .copyWith(color: context.colors.negative),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ],
         ),
       ),
