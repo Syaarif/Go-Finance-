@@ -121,58 +121,70 @@ class SocialProvider extends ChangeNotifier {
     notifyListeners();
     try {
       await _ensureIdentity();
-      final rawFriends = await AwsApiService.instance.getFriends();
-      _friends = rawFriends
-          .map((e) => AppUserProfile.fromJson(Map<String, dynamic>.from(e as Map)))
-          .toList();
 
-      for (final f in _friends) {
-        final prev = _previousUnread[f.id] ?? 0;
-        if (f.unreadCount > prev) {
-          await NotificationService.instance.showChatNotification(
-            senderName: f.name,
-            message: 'Ada ${f.unreadCount} pesan baru belum dibaca.',
-            friendId: f.id,
-          );
+      try {
+        final rawFriends = await AwsApiService.instance.getFriends();
+        _friends = rawFriends
+            .map((e) =>
+                AppUserProfile.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList();
+
+        for (final f in _friends) {
+          final prev = _previousUnread[f.id] ?? 0;
+          if (f.unreadCount > prev) {
+            await NotificationService.instance.showChatNotification(
+              senderName: f.name,
+              message: 'Ada ${f.unreadCount} pesan baru belum dibaca.',
+              friendId: f.id,
+            );
+          }
+          _previousUnread[f.id] = f.unreadCount;
         }
-        _previousUnread[f.id] = f.unreadCount;
+      } catch (e) {
+        _error = e.toString();
+        debugPrint('[SocialProvider] getFriends error: $e');
       }
 
-      final rawReqs = await AwsApiService.instance.getFriendRequests();
-      final requests = <FriendRequestModel>[];
-      for (final e in rawReqs) {
-        final m = Map<String, dynamic>.from(e as Map);
-        final senderId =
-            (m['sender_user_id'] ?? m['user_id'] ?? '').toString();
-        final senderEmail =
-            (m['sender_email'] ?? m['email'] ?? '').toString().trim().toLowerCase();
-        final receiverId =
-            (m['receiver_user_id'] ?? _myUserId).toString();
-        final isMineAsSender =
-            (senderId.isNotEmpty &&
-                (senderId == _myUserId || senderId == _myRdsUserId)) ||
-            (_myEmail.isNotEmpty && senderEmail == _myEmail);
-        final isIncoming = !isMineAsSender;
-        requests.add(FriendRequestModel(
-          id: (m['id'] ?? m['request_id'] ?? '').toString(),
-          fromUser: AppUserProfile(
-            id: senderId,
-            name: (m['sender_name'] ?? m['full_name'] ?? 'Pengguna')
-                .toString(),
-            email: (m['sender_email'] ?? m['email'] ?? '').toString(),
-          ),
-          toUser: AppUserProfile(
-            id: receiverId,
-            name: (m['receiver_name'] ?? 'Pengguna').toString(),
-            email: (m['receiver_email'] ?? '').toString(),
-          ),
-          isIncoming: isIncoming,
-          status: FriendRequestStatus.pending,
-          createdAt: DateTime.tryParse(m['created_at']?.toString() ?? '') ??
-              DateTime.now(),
-        ));
+      try {
+        final rawReqs = await AwsApiService.instance.getFriendRequests();
+        final requests = <FriendRequestModel>[];
+        for (final e in rawReqs) {
+          final m = Map<String, dynamic>.from(e as Map);
+          final senderId =
+              (m['sender_user_id'] ?? m['user_id'] ?? '').toString();
+          final senderEmail =
+              (m['sender_email'] ?? m['email'] ?? '').toString().trim().toLowerCase();
+          final receiverId =
+              (m['receiver_user_id'] ?? _myUserId).toString();
+          final isMineAsSender =
+              (senderId.isNotEmpty &&
+                  (senderId == _myUserId || senderId == _myRdsUserId)) ||
+              (_myEmail.isNotEmpty && senderEmail == _myEmail);
+          final isIncoming = !isMineAsSender;
+          requests.add(FriendRequestModel(
+            id: (m['id'] ?? m['request_id'] ?? '').toString(),
+            fromUser: AppUserProfile(
+              id: senderId,
+              name: (m['sender_name'] ?? m['full_name'] ?? 'Pengguna')
+                  .toString(),
+              email: (m['sender_email'] ?? m['email'] ?? '').toString(),
+            ),
+            toUser: AppUserProfile(
+              id: receiverId,
+              name: (m['receiver_name'] ?? 'Pengguna').toString(),
+              email: (m['receiver_email'] ?? '').toString(),
+            ),
+            isIncoming: isIncoming,
+            status: FriendRequestStatus.pending,
+            createdAt: DateTime.tryParse(m['created_at']?.toString() ?? '') ??
+                DateTime.now(),
+          ));
+        }
+        _requests = requests;
+      } catch (e) {
+        _error ??= e.toString();
+        debugPrint('[SocialProvider] getFriendRequests error: $e');
       }
-      _requests = requests;
 
       try {
         final rawSavings = await AwsApiService.instance.getSharedSavings();

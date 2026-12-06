@@ -169,5 +169,20 @@ Rp 40.000
       expect(parsed.merchant, 'Kopi Nusantara');
       expect(parsed.amount, 40000);
     });
+
+    test('never treats KEMBALIAN or TUNAI as expense total or purchased item', () {
+      final parsed = ReceiptAnalysisService.parseRecognizedText('''
+Warung Sederhana
+Nasi Goreng 20.000
+Es Teh 33.000
+TUNAI Rp 100.000
+KEMBALIAN Rp 47.000
+''');
+
+      expect(parsed.amount, 53000);
+      expect(parsed.items.length, 2);
+      expect(parsed.items.any((i) => i.name.toLowerCase().contains('kembali')), isFalse);
+      expect(parsed.items.any((i) => i.name.toLowerCase().contains('tunai')), isFalse);
+    });
   });
 }

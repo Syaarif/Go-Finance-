@@ -533,7 +533,7 @@ Aturan:
     final resolvedMerchant = merchant ?? 'Transaksi Struk';
     final category = _inferCategory(resolvedMerchant);
     final items = _extractLineItems(lines, category);
-    var amount = _extractAmount(lines);
+    var amount = _extractLabeledTotal(lines);
     if (amount == null && items.isNotEmpty) {
       final sum = items.fold<double>(
         0,
@@ -541,6 +541,7 @@ Aturan:
       );
       if (sum > 0) amount = sum;
     }
+    amount ??= _extractFallbackCurrencyAmount(lines);
     final date = _extractDate(lines);
 
     if (amount == null) {
@@ -571,7 +572,7 @@ Aturan:
     TransactionCategory fallbackCategory,
   ) {
     final skipLine = RegExp(
-      r'\b(?:GRAND\s*TOTAL|TOTAL|SUBTOTAL|SUB\s*TOTAL|BAYAR|TUNAI|CASH|KEMBALI|CHANGE|DISKON|DISCOUNT|PAJAK|PPN|TAX|ADMIN|TANGGAL|DATE|KASIR|TELP|NO\.?)\b',
+      r'\b(?:GRAND\s*TOTAL|TOTAL|SUBTOTAL|SUB\s*TOTAL|BAYAR|DIBAYAR|PEMBAYARAN|TUNAI|CASH|UANG|KEMBALI(?:AN)?|CHANGE|DISKON|DISCOUNT|POTONGAN|HEMAT|PAJAK|PPN|TAX|ADMIN|TANGGAL|DATE|KASIR|TELP|NO\.?)\b',
       caseSensitive: false,
     );
     final priceAtEnd = RegExp(
@@ -607,6 +608,7 @@ Aturan:
       if (name == null ||
           rawPrice == null ||
           name.length < 2 ||
+          RegExp(r'^(?:Rp\.?|IDR)$', caseSensitive: false).hasMatch(name) ||
           !RegExp(r'[A-Za-z]').hasMatch(name)) {
         continue;
       }
@@ -646,16 +648,24 @@ Aturan:
     return null;
   }
 
-  static double? _extractAmount(List<String> lines) {
+  static final _excludedAmountLine = RegExp(
+    r'\b(?:KEMBALI(?:AN)?|CHANGE|TUNAI|CASH|UANG\s*(?:TUNAI|BAYAR)?|DIBAYAR|DISKON|DISCOUNT|POTONGAN|HEMAT|SALDO|POIN)\b',
+    caseSensitive: false,
+  );
+
+  static double? _extractLabeledTotal(List<String> lines) {
     final totalLabel = RegExp(
-      r'\b(?:GRAND\s*TOTAL|TOTAL(?:\s+(?:BAYAR|PEMBAYARAN|BELANJA|HARGA|DUE|PAYABLE))?|SUB\s*TOTAL|AMOUNT\s+DUE|JUMLAH(?:\s+(?:BAYAR|TOTAL))?|NOMINAL|PEMBAYARAN|DIBAYAR|TAGIHAN|PAYABLE)\b',
+      r'\b(?:GRAND\s*TOTAL|TOTAL(?:\s+(?:BAYAR|PEMBAYARAN|BELANJA|HARGA|DUE|PAYABLE))?|SUB\s*TOTAL|AMOUNT\s+DUE|JUMLAH(?:\s+(?:BAYAR|TOTAL))?|NOMINAL|PEMBAYARAN|TAGIHAN|PAYABLE)\b',
       caseSensitive: false,
     );
     final numberPattern = RegExp(r'\d[\d.,]*(?:\s*(?:ribu|rb|k))?', caseSensitive: false);
     final candidates = <({int score, int position, double amount})>[];
 
     for (var index = 0; index < lines.length; index++) {
-      if (!totalLabel.hasMatch(lines[index])) continue;
+      if (!totalLabel.hasMatch(lines[index]) ||
+          _excludedAmountLine.hasMatch(lines[index])) {
+        continue;
+      }
       final label = lines[index].toLowerCase();
       final score = RegExp(
         r'grand|bayar|pembayaran|belanja|amount|jumlah|tagihan|payable|nominal',
@@ -669,7 +679,11 @@ Aturan:
           offset <= 2 && index + offset < lines.length;
           offset++) {
         final candidateLine = lines[index + offset];
-        if (offset > 0 && totalLabel.hasMatch(candidateLine)) break;
+        if (offset > 0 &&
+            (totalLabel.hasMatch(candidateLine) ||
+                _excludedAmountLine.hasMatch(candidateLine))) {
+          break;
+        }
         final matches = numberPattern.allMatches(candidateLine).toList();
         if (matches.isEmpty) continue;
 
@@ -685,23 +699,24 @@ Aturan:
       }
     }
 
-    if (candidates.isNotEmpty) {
-      candidates.sort((a, b) {
-        final byScore = b.score.compareTo(a.score);
-        return byScore != 0 ? byScore : b.position.compareTo(a.position);
-      });
-      return candidates.first.amount;
-    }
+    if (candidates.isEmpty) return null;
+    candidates.sort((a, b) {
+      final byScore = b.score.compareTo(a.score);
+      return byScore != 0 ? byScore : b.position.compareTo(a.position);
+    });
+    return candidates.first.amount;
+  }
 
-    // Fallback: jika ML Kit memisahkan label & angka ke baris berbeda atau tanpa kata TOTAL,
-    // cari nominal mata uang (Rp/IDR/ribuan) terbesar yang bukan tanggal/jam/nomor telepon.
+  static double? _extractFallbackCurrencyAmount(List<String> lines) {
     final currencyPattern = RegExp(
       r'(?:(?:Rp\.?|IDR)\s*\d[\d.,]*(?:\s*(?:ribu|rb|k))?|\b\d{1,3}(?:[.,]\d{3})+\b|\b\d+\s*(?:ribu|rb|k)\b)',
       caseSensitive: false,
     );
     double? bestFallback;
     for (final line in lines) {
-      if (_datePattern.hasMatch(line)) continue;
+      if (_datePattern.hasMatch(line) || _excludedAmountLine.hasMatch(line)) {
+        continue;
+      }
       for (final m in currencyPattern.allMatches(line)) {
         final amt = _parseAmount(m.group(0)!);
         if (amt != null && amt >= 500 && amt <= 100000000) {

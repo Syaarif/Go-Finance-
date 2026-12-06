@@ -28,6 +28,11 @@ class _FriendsPageState extends State<FriendsPage>
   void initState() {
     super.initState();
     _tab = TabController(length: 3, vsync: this);
+    _tab.addListener(() {
+      if (!_tab.indexIsChanging && mounted) {
+        context.read<SocialProvider>().refresh();
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback(
         (_) => context.read<SocialProvider>().refresh());
   }
@@ -95,6 +100,15 @@ class _FriendsPageState extends State<FriendsPage>
                       ),
                     ),
                   const SizedBox(width: AppSpacing.sm),
+                  IconButton(
+                    tooltip: 'Muat ulang',
+                    onPressed: social.isLoading ? null : social.refresh,
+                    icon: Icon(
+                      Icons.refresh_rounded,
+                      color: context.colors.primaryText,
+                      size: 22,
+                    ),
+                  ),
                   const ProfileAction(),
                 ],
               ),
