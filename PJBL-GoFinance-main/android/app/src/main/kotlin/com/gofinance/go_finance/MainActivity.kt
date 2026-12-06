@@ -3,6 +3,7 @@ package com.gofinance.go_finance
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -11,6 +12,32 @@ import java.io.File
 
 class MainActivity: FlutterActivity() {
     private val CHANNEL = "com.gofinance.app/installer"
+    private val QUICK_SCAN_CHANNEL = "com.gofinance.app/quick_scan"
+
+    private var quickScanChannel: MethodChannel? = null
+    private var pendingOpenScan: Boolean = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (isOpenScanIntent(intent)) {
+            pendingOpenScan = true
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (isOpenScanIntent(intent)) {
+            pendingOpenScan = true
+            quickScanChannel?.invokeMethod("onOpenScan", null)
+        }
+    }
+
+    private fun isOpenScanIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        return intent.action == GoFinanceScanWidgetProvider.ACTION_OPEN_SCAN ||
+            intent.getBooleanExtra(GoFinanceScanWidgetProvider.EXTRA_OPEN_SCAN, false)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -25,6 +52,21 @@ class MainActivity: FlutterActivity() {
                 }
             } else {
                 result.notImplemented()
+            }
+        }
+
+        quickScanChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            QUICK_SCAN_CHANNEL
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method == "consumePendingScan") {
+                    val shouldOpen = pendingOpenScan
+                    pendingOpenScan = false
+                    result.success(shouldOpen)
+                } else {
+                    result.notImplemented()
+                }
             }
         }
     }

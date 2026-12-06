@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_scan_title">Scan Struk</string>
+    <string name="widget_scan_subtitle">Go Finance</string>
+    <string name="widget_scan_description">Buka kamera dan langsung scan struk belanja di Go Finance</string>
+    <string name="shortcut_scan_short">Scan Struk</string>
+    <string name="shortcut_scan_long">Langsung Scan Struk Belanja</string>
+</resources>

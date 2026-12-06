@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_widget_scan"
+        android:shortcutId="quick_scan_receipt"
+        android:shortcutLongLabel="@string/shortcut_scan_long"
+        android:shortcutShortLabel="@string/shortcut_scan_short">
+        <intent
+            android:action="com.gofinance.app.OPEN_SCAN"
+            android:targetClass="com.gofinance.go_finance.MainActivity"
+            android:targetPackage="com.gofinance.go_finance" />
+    </shortcut>
+</shortcuts>

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:go_finance/core/services/aws_auth_service.dart';
+import 'package:go_finance/core/services/quick_scan_service.dart';
 import 'package:go_finance/features/home/pages/home_page.dart';
 import 'package:go_finance/theme/app_theme.dart';
 import 'package:go_finance/screens/onboarding_screen.dart';
@@ -80,7 +81,12 @@ class _SplashScreenState extends State<SplashScreen>
     }
 
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(
+    final shouldOpenScan =
+        targetScreen is HomePage && await QuickScanService.consumePendingScan();
+    if (!mounted) return;
+
+    final navigator = Navigator.of(context);
+    navigator.pushReplacement(
       PageRouteBuilder(
         pageBuilder: (_, __, ___) => targetScreen,
         transitionsBuilder: (_, anim, __, child) =>
@@ -88,6 +94,9 @@ class _SplashScreenState extends State<SplashScreen>
         transitionDuration: const Duration(milliseconds: 400),
       ),
     );
+    if (shouldOpenScan) {
+      QuickScanService.openScanPage(navigator);
+    }
   }
 
   @override

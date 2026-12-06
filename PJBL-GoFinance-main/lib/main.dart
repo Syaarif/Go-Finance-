@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:go_finance/core/providers/theme_provider.dart';
+import 'package:go_finance/core/services/quick_scan_service.dart';
 import 'package:go_finance/core/utils/date_locale_init.dart';
 import 'package:go_finance/l10n/generated/app_localizations.dart';
 import 'package:go_finance/features/bills/providers/bill_provider.dart';
@@ -31,10 +32,28 @@ Future<void> main() async {
   runApp(GoFinanceApp(themeProvider: themeProvider));
 }
 
-class GoFinanceApp extends StatelessWidget {
+class GoFinanceApp extends StatefulWidget {
   final ThemeProvider themeProvider;
 
   const GoFinanceApp({super.key, required this.themeProvider});
+
+  @override
+  State<GoFinanceApp> createState() => _GoFinanceAppState();
+}
+
+class _GoFinanceAppState extends State<GoFinanceApp> {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+
+  @override
+  void initState() {
+    super.initState();
+    QuickScanService.registerOpenScanHandler(() {
+      final navigator = _navigatorKey.currentState;
+      if (navigator != null) {
+        QuickScanService.openScanPage(navigator);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -55,10 +74,11 @@ class GoFinanceApp extends StatelessWidget {
           lazy: false,
           create: (_) => PeerLoanProvider(),
         ),
-        ChangeNotifierProvider<ThemeProvider>.value(value: themeProvider),
+        ChangeNotifierProvider<ThemeProvider>.value(value: widget.themeProvider),
       ],
       child: Consumer<ThemeProvider>(
         builder: (context, theme, _) => MaterialApp(
+          navigatorKey: _navigatorKey,
           title: 'Go Finance',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.lightTheme,

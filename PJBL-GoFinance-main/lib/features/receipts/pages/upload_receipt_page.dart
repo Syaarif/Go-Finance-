@@ -12,10 +12,12 @@ import 'package:go_finance/l10n/generated/app_localizations.dart';
 
 class UploadReceiptPage extends StatefulWidget {
   final NavTab currentIndex;
+  final bool autoLaunchCamera;
 
   const UploadReceiptPage({
     super.key,
     this.currentIndex = NavTab.home,
+    this.autoLaunchCamera = false,
   });
 
   @override
@@ -25,6 +27,18 @@ class UploadReceiptPage extends StatefulWidget {
 class _UploadReceiptPageState extends State<UploadReceiptPage> {
   final _picker = ImagePicker();
   bool _isTakingPhoto = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoLaunchCamera) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _takePhotoAndScan();
+        }
+      });
+    }
+  }
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
