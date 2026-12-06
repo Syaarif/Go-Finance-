@@ -632,7 +632,7 @@ Aturan:
 
   static double? _extractAmount(List<String> lines) {
     final totalLabel = RegExp(
-      r'\b(?:GRAND\s*TOTAL|TOTAL(?:\s+(?:BAYAR|PEMBAYARAN|BELANJA|DUE|PAYABLE))?|AMOUNT\s+DUE|JUMLAH(?:\s+(?:BAYAR|TOTAL))?|TAGIHAN|PAYABLE)\b',
+      r'\b(?:GRAND\s*TOTAL|TOTAL(?:\s+(?:BAYAR|PEMBAYARAN|BELANJA|HARGA|DUE|PAYABLE))?|SUB\s*TOTAL|AMOUNT\s+DUE|JUMLAH(?:\s+(?:BAYAR|TOTAL))?|NOMINAL|PEMBAYARAN|DIBAYAR|TAGIHAN|PAYABLE)\b',
       caseSensitive: false,
     );
     final numberPattern = RegExp(r'\d[\d.,]*(?:\s*(?:ribu|rb|k))?', caseSensitive: false);
@@ -642,10 +642,12 @@ Aturan:
       if (!totalLabel.hasMatch(lines[index])) continue;
       final label = lines[index].toLowerCase();
       final score = RegExp(
-        r'grand|bayar|pembayaran|belanja|amount|jumlah|tagihan|payable',
+        r'grand|bayar|pembayaran|belanja|amount|jumlah|tagihan|payable|nominal',
       ).hasMatch(label)
           ? 2
-          : 1;
+          : RegExp(r'sub\s*total').hasMatch(label)
+              ? 0
+              : 1;
 
       for (var offset = 0;
           offset <= 2 && index + offset < lines.length;
@@ -656,7 +658,7 @@ Aturan:
         if (matches.isEmpty) continue;
 
         final amount = _parseAmount(matches.last.group(0)!);
-        if (amount != null) {
+        if (amount != null && amount >= 100 && amount <= 100000000) {
           candidates.add((
             score: score - offset,
             position: index + offset,
@@ -667,12 +669,33 @@ Aturan:
       }
     }
 
-    if (candidates.isEmpty) return null;
-    candidates.sort((a, b) {
-      final byScore = b.score.compareTo(a.score);
-      return byScore != 0 ? byScore : b.position.compareTo(a.position);
-    });
-    return candidates.first.amount;
+    if (candidates.isNotEmpty) {
+      candidates.sort((a, b) {
+        final byScore = b.score.compareTo(a.score);
+        return byScore != 0 ? byScore : b.position.compareTo(a.position);
+      });
+      return candidates.first.amount;
+    }
+
+    // Fallback: jika ML Kit memisahkan label & angka ke baris berbeda atau tanpa kata TOTAL,
+    // cari nominal mata uang (Rp/IDR/ribuan) terbesar yang bukan tanggal/jam/nomor telepon.
+    final currencyPattern = RegExp(
+      r'(?:(?:Rp\.?|IDR)\s*\d[\d.,]*(?:\s*(?:ribu|rb|k))?|\b\d{1,3}(?:[.,]\d{3})+\b|\b\d+\s*(?:ribu|rb|k)\b)',
+      caseSensitive: false,
+    );
+    double? bestFallback;
+    for (final line in lines) {
+      if (_datePattern.hasMatch(line)) continue;
+      for (final m in currencyPattern.allMatches(line)) {
+        final amt = _parseAmount(m.group(0)!);
+        if (amt != null && amt >= 500 && amt <= 100000000) {
+          if (bestFallback == null || amt > bestFallback) {
+            bestFallback = amt;
+          }
+        }
+      }
+    }
+    return bestFallback;
   }
 
   static double? _parseAmount(String value) {

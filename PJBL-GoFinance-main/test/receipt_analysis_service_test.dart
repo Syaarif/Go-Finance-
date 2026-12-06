@@ -155,5 +155,19 @@ total 53 ribu
       expect(parsed.items[1].name, 'es teh');
       expect(parsed.items[1].price, 33000);
     });
+
+    test('extracts Rp amount even without TOTAL keyword when ML Kit splits columns', () {
+      final parsed = ReceiptAnalysisService.parseRecognizedText('''
+Kopi Nusantara
+Es Kopi Susu
+Rp 25.000
+Roti Bakar
+Rp 15.000
+Rp 40.000
+''');
+
+      expect(parsed.merchant, 'Kopi Nusantara');
+      expect(parsed.amount, 40000);
+    });
   });
 }
