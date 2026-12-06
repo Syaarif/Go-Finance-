@@ -68,11 +68,12 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           for attempt in 1 2 3; do
             log_file="$(mktemp)"
             set +e
-            flutter build apk --release 2>&1 | tee "$log_file"
+            flutter build apk --release --dart-define=GEMINI_API_KEY="$GEMINI_API_KEY" 2>&1 | tee "$log_file"
             build_status=${PIPESTATUS[0]}
             set -e
 
@@ -104,7 +105,8 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: flutter build apk --release --split-per-abi
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: flutter build apk --release --split-per-abi --dart-define=GEMINI_API_KEY="$GEMINI_API_KEY"
 
       - name: Prepare Release APKs
         run: |
