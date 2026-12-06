@@ -41,7 +41,9 @@ class _AddTransactionPageState extends State<AddTransactionPage>
   String _formattedDate(String locale) =>
       DateFormat('d MMMM yyyy', locale).format(_date);
 
-  bool get _isValid => _selectedCategory != null && _amount > 0;
+  bool get _isValid =>
+      _amount > 0 &&
+      (_type == TransactionType.pemasukan || _selectedCategory != null);
 
   @override
   void initState() {
@@ -128,13 +130,20 @@ class _AddTransactionPageState extends State<AddTransactionPage>
       return;
     }
     HapticFeedback.mediumImpact();
+    final resolvedCategory = _type == TransactionType.pemasukan
+        ? TransactionCategory.gaji
+        : _selectedCategory!;
+    final noteText = _noteController.text.trim();
+    final titleText = (_type == TransactionType.pemasukan && noteText.isNotEmpty)
+        ? noteText
+        : resolvedCategory.label;
     final tx = TransactionModel(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
-      title: _selectedCategory!.label,
-      subtitle: _selectedCategory!.label,
+      title: titleText,
+      subtitle: resolvedCategory.label,
       amount: _amount,
       type: _type,
-      category: _selectedCategory!,
+      category: resolvedCategory,
       date: DateTime(
         _date.year,
         _date.month,
@@ -142,7 +151,7 @@ class _AddTransactionPageState extends State<AddTransactionPage>
         DateTime.now().hour,
         DateTime.now().minute,
       ),
-      note: _noteController.text.trim(),
+      note: noteText,
     );
     Navigator.of(context).pop(tx);
   }
@@ -168,7 +177,13 @@ class _AddTransactionPageState extends State<AddTransactionPage>
                     vertical: AppSpacing.sm),
                 child: _TypeToggle(
                   selected: _type,
-                  onChanged: (t) => setState(() => _type = t),
+                  onChanged: (t) => setState(() {
+                    _type = t;
+                    if (t == TransactionType.pengeluaran &&
+                        _selectedCategory == TransactionCategory.gaji) {
+                      _selectedCategory = null;
+                    }
+                  }),
                 ),
               ),
 
@@ -195,14 +210,16 @@ class _AddTransactionPageState extends State<AddTransactionPage>
                       children: [
                         const SizedBox(height: AppSpacing.sm),
 
-                        // --- Kategori ---
-                        _FieldLabel(l10n.transactionCategory),
-                        const SizedBox(height: AppSpacing.xs),
-                        _CategoryField(
-                          selected: _selectedCategory,
-                          onTap: _pickCategory,
-                        ),
-                        const SizedBox(height: AppSpacing.lg),
+                        if (_type == TransactionType.pengeluaran) ...[
+                          // --- Kategori (khusus Pengeluaran) ---
+                          _FieldLabel(l10n.transactionCategory),
+                          const SizedBox(height: AppSpacing.xs),
+                          _CategoryField(
+                            selected: _selectedCategory,
+                            onTap: _pickCategory,
+                          ),
+                          const SizedBox(height: AppSpacing.lg),
+                        ],
 
                         // --- Nominal ---
                         _FieldLabel(l10n.amount),
@@ -288,8 +305,14 @@ class _FormAppBar extends StatelessWidget {
             },
           ),
           const SizedBox(width: AppSpacing.md),
-          Text(AppLocalizations.of(context)!.addTransaction,
-              style: AppTextStyles.pageTitle),
+          Expanded(
+            child: Text(
+              AppLocalizations.of(context)!.addTransaction,
+              style: AppTextStyles.pageTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
     );
@@ -667,10 +690,10 @@ class _CategoryPicker extends StatelessWidget {
 
   static const _cats = [
     TransactionCategory.makananMinuman,
+    TransactionCategory.belanja,
     TransactionCategory.tagihan,
     TransactionCategory.transportasi,
     TransactionCategory.transfer,
-    TransactionCategory.gaji,
     TransactionCategory.lainnya,
   ];
 
