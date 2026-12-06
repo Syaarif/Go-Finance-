@@ -941,66 +941,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                   ),
                 ),
                 const SizedBox(height: 20),
-                const _SectionLabel(label: 'Akun'),
-                const SizedBox(height: 10),
-                ...[
-                  (
-                    'Edit Profil',
-                    Icons.edit_rounded,
-                    const Color(0xFF15A147),
-                    const Color(0xFFE8F8EE)
-                  ),
-                  (
-                    'Keamanan & Password',
-                    Icons.lock_outline_rounded,
-                    const Color(0xFF3A82F7),
-                    const Color(0xFFE3EDFF)
-                  ),
-                  (
-                    'Notifikasi',
-                    Icons.notifications_outlined,
-                    const Color(0xFFFF9119),
-                    const Color(0xFFFFF3E0)
-                  ),
-                ].map(
-                  (e) => _SettingTile(
-                    label: e.$1,
-                    icon: e.$2,
-                    iconColor: e.$3,
-                    iconBg: e.$4,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const _SectionLabel(label: 'Administrasi'),
-                const SizedBox(height: 10),
-                ...[
-                  (
-                    'Log Aktivitas',
-                    Icons.history_rounded,
-                    const Color(0xFF9E9E9E),
-                    const Color(0xFFF0F0F0)
-                  ),
-                  (
-                    'Kelola Admin',
-                    Icons.manage_accounts_rounded,
-                    const Color(0xFF9E9E9E),
-                    const Color(0xFFF0F0F0)
-                  ),
-                  (
-                    'Bantuan & Dukungan',
-                    Icons.help_outline_rounded,
-                    const Color(0xFF9E9E9E),
-                    const Color(0xFFF0F0F0)
-                  ),
-                ].map(
-                  (e) => _SettingTile(
-                    label: e.$1,
-                    icon: e.$2,
-                    iconColor: e.$3,
-                    iconBg: e.$4,
-                  ),
-                ),
-                const SizedBox(height: 16),
                 _SettingTile(
                   label: 'Keluar dari Admin',
                   icon: Icons.logout_rounded,
@@ -1259,27 +1199,6 @@ class _QuickAction extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SectionLabel extends StatelessWidget {
-  final String label;
-  const _SectionLabel({required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Text(
-        label.toUpperCase(),
-        style: GoogleFonts.instrumentSans(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: const Color(0xFF9E9E9E),
-          letterSpacing: 0.8,
         ),
       ),
     );
