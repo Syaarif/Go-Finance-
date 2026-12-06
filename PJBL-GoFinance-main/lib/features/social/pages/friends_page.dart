@@ -253,7 +253,15 @@ class _FriendsList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final social = context.watch<SocialProvider>();
     if (friends.isEmpty) {
+      if (social.friendsError != null) {
+        return _EmptyState(
+          icon: Icons.cloud_off_rounded,
+          title: 'Gagal memuat teman',
+          subtitle: social.friendsError!,
+        );
+      }
       return _EmptyState(
         icon: Icons.people_outline_rounded,
         title: 'Belum ada teman',
@@ -360,7 +368,15 @@ class _RequestsList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final social = context.watch<SocialProvider>();
     if (incoming.isEmpty && outgoing.isEmpty) {
+      if (social.requestsError != null) {
+        return _EmptyState(
+          icon: Icons.cloud_off_rounded,
+          title: 'Gagal memuat permintaan',
+          subtitle: social.requestsError!,
+        );
+      }
       return _EmptyState(
         icon: Icons.person_add_outlined,
         title: 'Tidak ada permintaan',
@@ -748,7 +764,10 @@ class _SearchResultTileState extends State<_SearchResultTile> {
                       try {
                         await context
                             .read<SocialProvider>()
-                            .sendFriendRequest(widget.user.id);
+                            .sendFriendRequest(
+                              widget.user.id,
+                              email: widget.user.email,
+                            );
                         if (!context.mounted) return;
                         setState(() {
                           _sending = false;

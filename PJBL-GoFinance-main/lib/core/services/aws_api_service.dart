@@ -184,13 +184,14 @@ class AwsApiService {
     throw Exception('Gagal memuat permintaan teman (${res.statusCode}): ${res.body}');
   }
 
-  Future<void> sendFriendRequest(String targetUserId) async {
+  Future<void> sendFriendRequest(String targetUserId, {String? email}) async {
     final res = await http.post(
       Uri.parse('${AwsConfig.apiBaseUrl}/friends/request'),
       headers: await _authHeaders(),
       body: jsonEncode({
         'receiver_user_id': targetUserId,
         'target_user_id': targetUserId,
+        if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
       }),
     );
     if (res.statusCode != 201 && res.statusCode != 200) {

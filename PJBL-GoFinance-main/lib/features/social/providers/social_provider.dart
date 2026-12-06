@@ -22,6 +22,8 @@ class SocialProvider extends ChangeNotifier {
 
   bool _isLoading = false;
   String? _error;
+  String? _friendsError;
+  String? _requestsError;
   String? _searchError;
   String _myUserId = '';
   String _myRdsUserId = '';
@@ -36,6 +38,8 @@ class SocialProvider extends ChangeNotifier {
       List.unmodifiable(_sharedSavings);
   bool get isLoading => _isLoading;
   String? get error => _error;
+  String? get friendsError => _friendsError;
+  String? get requestsError => _requestsError;
   String? get searchError => _searchError;
 
   int get totalUnread =>
@@ -118,6 +122,8 @@ class SocialProvider extends ChangeNotifier {
   Future<void> refresh() async {
     _isLoading = true;
     _error = null;
+    _friendsError = null;
+    _requestsError = null;
     notifyListeners();
     try {
       await _ensureIdentity();
@@ -141,7 +147,8 @@ class SocialProvider extends ChangeNotifier {
           _previousUnread[f.id] = f.unreadCount;
         }
       } catch (e) {
-        _error = e.toString();
+        _friendsError = e.toString().replaceFirst('Exception: ', '');
+        _error = _friendsError;
         debugPrint('[SocialProvider] getFriends error: $e');
       }
 
@@ -182,7 +189,8 @@ class SocialProvider extends ChangeNotifier {
         }
         _requests = requests;
       } catch (e) {
-        _error ??= e.toString();
+        _requestsError = e.toString().replaceFirst('Exception: ', '');
+        _error ??= _requestsError;
         debugPrint('[SocialProvider] getFriendRequests error: $e');
       }
 
@@ -232,8 +240,8 @@ class SocialProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> sendFriendRequest(String targetUserId) async {
-    await AwsApiService.instance.sendFriendRequest(targetUserId);
+  Future<void> sendFriendRequest(String targetUserId, {String? email}) async {
+    await AwsApiService.instance.sendFriendRequest(targetUserId, email: email);
     await refresh();
   }
 
