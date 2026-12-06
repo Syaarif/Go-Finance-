@@ -60,9 +60,9 @@ class _UploadReceiptPageState extends State<UploadReceiptPage> {
     try {
       final XFile? photo = await _picker.pickImage(
         source: ImageSource.camera,
-        maxWidth: 1280,
-        maxHeight: 1280,
-        imageQuality: 75,
+        maxWidth: 1800,
+        maxHeight: 2400,
+        imageQuality: 88,
       );
 
       if (!mounted) return;

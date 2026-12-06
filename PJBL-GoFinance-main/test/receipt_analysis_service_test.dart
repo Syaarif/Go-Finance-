@@ -184,5 +184,65 @@ KEMBALIAN Rp 47.000
       expect(parsed.items.any((i) => i.name.toLowerCase().contains('kembali')), isFalse);
       expect(parsed.items.any((i) => i.name.toLowerCase().contains('tunai')), isFalse);
     });
+
+    test('parses Indomaret multi-column format, Rp ,- suffix, and skips PT/TOTAL ITEM', () {
+      final parsed = ReceiptAnalysisService.parseRecognizedText('''
+PT. INDOMARCO PRISMATAMA
+INDOMARET KEMANG
+JL. KEMANG RAYA NO. 5
+07/12/2026 14:22
+INDOMIE GORENG 2 3.100 6.200
+AQUA 600ML 1 4.000 4.000
+TOTAL ITEM : 3
+TOTAL BELANJA Rp 10.200,-
+TUNAI Rp 50.000,-
+KEMBALI Rp 39.800,-
+''');
+
+      expect(parsed.merchant, 'INDOMARET KEMANG');
+      expect(parsed.amount, 10200);
+      expect(parsed.date, DateTime(2026, 12, 7));
+      expect(parsed.category, TransactionCategory.belanja);
+      expect(parsed.items.length, 2);
+      expect(parsed.items[0].name, 'INDOMIE GORENG');
+      expect(parsed.items[0].qty, 2);
+      expect(parsed.items[0].price, 6200);
+      expect(parsed.items[1].name, 'AQUA 600ML');
+      expect(parsed.items[1].qty, 1);
+      expect(parsed.items[1].price, 4000);
+    });
+
+    test('parses 2-line Indonesian item format, 2-digit named year, and QRIS fallback', () {
+      final parsed = ReceiptAnalysisService.parseRecognizedText('''
+ALFAMART SUDIRMAN
+07 Des 26
+TEH PUCUK HARUM 350ML
+2 x 3.500 7.000
+QRIS 7.000
+''');
+
+      expect(parsed.merchant, 'ALFAMART SUDIRMAN');
+      expect(parsed.amount, 7000);
+      expect(parsed.date, DateTime(2026, 12, 7));
+      expect(parsed.items.length, 1);
+      expect(parsed.items[0].name, 'TEH PUCUK HARUM 350ML');
+      expect(parsed.items[0].qty, 2);
+      expect(parsed.items[0].price, 7000);
+    });
+
+    test('parseGeminiJson handles Indonesian DD-MM-YYYY date and Rp ,- amount', () {
+      final parsed = ReceiptAnalysisService.parseGeminiJson('''
+{
+  "merchant": "Kopi Kenangan",
+  "amount": "Rp 32.500,-",
+  "date": "07-12-2026",
+  "category": "makananMinuman"
+}
+''');
+
+      expect(parsed.merchant, 'Kopi Kenangan');
+      expect(parsed.amount, 32500);
+      expect(parsed.date, DateTime(2026, 12, 7));
+    });
   });
 }

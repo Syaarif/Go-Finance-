@@ -69,9 +69,13 @@ Analisis gambar struk pembayaran ini dan urai seluruh isi pembeliannya. Kembalik
 }
 
 Aturan:
-- "amount" harus berupa angka murni total pembayaran (tanpa Rp, titik, atau koma pemisah ribuan), misalnya 32500.
-- "date" harus format YYYY-MM-DD. Jika tanggal tidak terbaca atau tidak ada di struk, gunakan "$todayStr".
+- Format angka Indonesia menggunakan titik "." sebagai pemisah ribuan (contoh: 15.000 = 15000, Rp 32.500,- = 32500) dan koma ",00" sebagai desimal sen.
+- "amount" harus berupa angka murni TOTAL pembayaran akhir (GRAND TOTAL / TOTAL BAYAR / TOTAL BELANJA setelah diskon dan pajak), bukan SUBTOTAL sebelum diskon, bukan uang TUNAI/CASH yang diberikan pembeli, dan bukan KEMBALIAN.
+- "date" harus format YYYY-MM-DD (perhatikan format tanggal Indonesia DD/MM/YYYY atau DD-MM-YY). Jika tanggal tidak terbaca atau tidak ada di struk, gunakan "$todayStr".
+- Untuk "merchant", utamakan nama merek/toko yang dikenal (misal "Indomaret", "Alfamart", "Pertamina", "Kopi Kenangan") daripada nama PT atau alamat jalan.
 - Urai setiap produk/item yang dibeli atau tagihan yang dibayar ke dalam array "items" beserta kategori masing-masing produk.
+- Pada format struk Indonesia (misal "INDOMIE GORENG 2 3.100 6.200" atau 2 baris "TEH PUCUK" / "2 x 3.500 7.000"), "qty" adalah jumlah barang (2) dan "price" adalah TOTAL harga baris tersebut (6200 / 7000), BUKAN harga satuan.
+- Jangan masukkan baris TUNAI, KEMBALI, DISKON, PPN/PB1, TOTAL ITEM, atau metode bayar (QRIS/DEBIT) ke dalam "items".
 - Pilih "category" paling sesuai untuk struk dan setiap item:
   - "belanja" untuk kebutuhan rumah tangga, minimarket, supermarket, barang retail
   - "makananMinuman" untuk makanan, minuman, snack, kopi, restoran, kafe
@@ -336,7 +340,9 @@ Aturan:
 
     final dateStr =
         (json['transaction_date'] ?? json['date'] ?? '').toString().trim();
-    final parsedDate = DateTime.tryParse(dateStr) ?? DateTime.now();
+    final parsedDate = DateTime.tryParse(dateStr) ??
+        (dateStr.isNotEmpty ? _extractDate([dateStr]) : null) ??
+        DateTime.now();
 
     final categoryStr = (json['category']?.toString() ?? '').trim();
     final category = _parseCategory(categoryStr, merchant);
@@ -442,7 +448,10 @@ Aturan:
       final recognizedText = await recognizer.processImage(
         InputImage.fromFilePath(filePath),
       );
-      return parseRecognizedText(recognizedText.text);
+      final spatialText = buildSpatialText(recognizedText);
+      return parseRecognizedText(
+        spatialText.isNotEmpty ? spatialText : recognizedText.text,
+      );
     } on ReceiptAnalysisException {
       rethrow;
     } on PlatformException catch (e) {
@@ -462,13 +471,72 @@ Aturan:
       final recognized = await recognizer.processImage(
         InputImage.fromFilePath(filePath),
       );
-      final text = recognized.text.trim();
+      final spatial = buildSpatialText(recognized);
+      final text = (spatial.isNotEmpty ? spatial : recognized.text).trim();
       return text.isNotEmpty ? text : null;
     } catch (_) {
       return null;
     } finally {
       await recognizer.close();
     }
+  }
+
+  /// Merekonstruksi baris teks ML Kit berdasarkan koordinat vertikal (Y) dan
+  /// mengurutkannya kiri-ke-kanan (X), agar kolom nama item & harga pada struk
+  /// tetap sejajar dalam satu baris.
+  static String buildSpatialText(RecognizedText recognizedText) {
+    final allLines = <TextLine>[];
+    for (final block in recognizedText.blocks) {
+      allLines.addAll(block.lines);
+    }
+    if (allLines.isEmpty) return '';
+
+    allLines.sort((a, b) {
+      final dy = a.boundingBox.center.dy.compareTo(b.boundingBox.center.dy);
+      return dy != 0
+          ? dy
+          : a.boundingBox.left.compareTo(b.boundingBox.left);
+    });
+
+    final heights = allLines
+        .map((l) => l.boundingBox.height)
+        .where((h) => h > 0)
+        .toList();
+    final avgHeight = heights.isEmpty
+        ? 20.0
+        : heights.reduce((a, b) => a + b) / heights.length;
+    final rowThreshold = (avgHeight * 0.55).clamp(8.0, 32.0);
+
+    final rows = <List<TextLine>>[];
+    for (final line in allLines) {
+      if (rows.isEmpty) {
+        rows.add([line]);
+        continue;
+      }
+      final currentRow = rows.last;
+      final rowCenterY = currentRow
+              .map((l) => l.boundingBox.center.dy)
+              .reduce((a, b) => a + b) /
+          currentRow.length;
+      if ((line.boundingBox.center.dy - rowCenterY).abs() <= rowThreshold) {
+        currentRow.add(line);
+      } else {
+        rows.add([line]);
+      }
+    }
+
+    final buffer = StringBuffer();
+    for (final row in rows) {
+      row.sort((a, b) => a.boundingBox.left.compareTo(b.boundingBox.left));
+      final rowText = row
+          .map((l) => l.text.trim())
+          .where((t) => t.isNotEmpty)
+          .join(' ');
+      if (rowText.isNotEmpty) {
+        buffer.writeln(rowText);
+      }
+    }
+    return buffer.toString().trim();
   }
 
   static ReceiptAnalysisModel _ensureItemsPresent(
@@ -572,36 +640,91 @@ Aturan:
     TransactionCategory fallbackCategory,
   ) {
     final skipLine = RegExp(
-      r'\b(?:GRAND\s*TOTAL|TOTAL|SUBTOTAL|SUB\s*TOTAL|BAYAR|DIBAYAR|PEMBAYARAN|TUNAI|CASH|UANG|KEMBALI(?:AN)?|CHANGE|DISKON|DISCOUNT|POTONGAN|HEMAT|PAJAK|PPN|TAX|ADMIN|TANGGAL|DATE|KASIR|TELP|NO\.?)\b',
+      r'\b(?:GRAND\s*TOTAL|TOTAL(?:\s+(?:BAYAR|PEMBAYARAN|BELANJA|HARGA|TAGIHAN|ITEM|QTY|BARANG|PCS|UNIT))?|TTL|SUBTOTAL|SUB\s*TOTAL|HARGA\s*JUAL|NETTO|DPP|BKP|JKP|BAYAR|DIBAYAR|PEMBAYARAN|TUNAI|CASH|NON\s*TUNAI|UANG|KEMBALI(?:AN)?|CHANGE|DISKON|DISCOUNT|POTONGAN|HEMAT|DISC|PAJAK|PPN|PB1|PBJT|TAX|SERVICE|ONGKIR|BIAYA\s*ADMIN|ADMIN|QRIS|GOPAY|OVO|DANA|SHOPEEPAY|DEBIT|KREDIT|CARD|TRANSFER|TANGGAL|DATE|KASIR|TELP|NPWP|TERIMA\s*KASIH|LAYANAN|CALL\s*CENTER|NO\.?)\b',
+      caseSensitive: false,
+    );
+    // Format Indomaret/Alfamart 1 baris: "INDOMIE GORENG 2 3.100 6.200" atau "INDOMIE GORENG 2 x 3.100 6.200"
+    final multiColItem = RegExp(
+      r'^(.+?)\s+(\d{1,3})\s*(?:[xX*@]\s*)?(?:Rp\.?\s*)?(\d[\d.,]*)\s+(?:Rp\.?\s*)?(\d[\d.,]*)$',
+      caseSensitive: false,
+    );
+    // Format baris ke-2 (lanjutan nama item di baris sebelumnya): "2 x 3.500 7.000" atau "2 PCS x 3.500 = 7.000"
+    final detailOnlyLine = RegExp(
+      r'^(\d{1,3})\s*(?:PCS|BKS|BOX|BTL|PACK|UNIT|KG|GR|L|LTR)?\s*[xX*@]\s*(?:Rp\.?\s*)?(\d[\d.,]*)\s*(?:=)?\s*(?:Rp\.?\s*)?(\d[\d.,]*)$',
       caseSensitive: false,
     );
     final priceAtEnd = RegExp(
-      r'^(?:(\d+)\s*[xX*]\s*)?(.+?)\s+(?:Rp\.?\s*)?(\d[\d.,]*\s*(?:ribu|rb|k)?)$',
+      r'^(?:(\d+)\s*[xX*]\s*)?(.+?)\s+(?:Rp\.?\s*)?(\d[\d.,]*(?:,-|\.-)?\s*(?:ribu|rb|k)?)$',
       caseSensitive: false,
     );
     final priceAtStart = RegExp(
-      r'^(?:Rp\.?\s*)?(\d[\d.,]*\s*(?:ribu|rb|k)?)\s+([A-Za-z].{2,})$',
+      r'^(?:Rp\.?\s*)?(\d[\d.,]*(?:,-|\.-)?\s*(?:ribu|rb|k)?)\s+([A-Za-z].{2,})$',
       caseSensitive: false,
     );
 
     final items = <ReceiptItem>[];
+    String? pendingItemName;
+
     for (final line in lines) {
-      if (skipLine.hasMatch(line) || _datePattern.hasMatch(line)) continue;
+      if (skipLine.hasMatch(line) || _datePattern.hasMatch(line)) {
+        pendingItemName = null;
+        continue;
+      }
+
+      // Cek apakah baris ini adalah baris qty x harga lanjutan dari nama item sebelumnya
+      final mDetail = detailOnlyLine.firstMatch(line);
+      if (mDetail != null && pendingItemName != null) {
+        final qty = int.tryParse(mDetail.group(1) ?? '') ?? 1;
+        final totalPrice = _parseAmount(mDetail.group(3)!);
+        if (totalPrice != null && totalPrice >= 100 && totalPrice <= 100000000) {
+          items.add(
+            ReceiptItem(
+              name: pendingItemName,
+              category:
+                  _inferCategory(pendingItemName, fallback: fallbackCategory),
+              qty: qty > 0 ? qty : 1,
+              price: totalPrice,
+            ),
+          );
+          pendingItemName = null;
+          continue;
+        }
+      }
 
       String? name;
       String? rawPrice;
       int qty = 1;
 
-      final mEnd = priceAtEnd.firstMatch(line);
-      if (mEnd != null) {
-        qty = int.tryParse(mEnd.group(1) ?? '') ?? 1;
-        name = mEnd.group(2)?.trim();
-        rawPrice = mEnd.group(3);
-      } else {
-        final mStart = priceAtStart.firstMatch(line);
-        if (mStart != null) {
-          rawPrice = mStart.group(1);
-          name = mStart.group(2)?.trim();
+      final mMulti = multiColItem.firstMatch(line);
+      if (mMulti != null) {
+        final candidateName = mMulti.group(1)!.trim();
+        final candidateQty = int.tryParse(mMulti.group(2) ?? '') ?? 0;
+        final unitPrice = _parseAmount(mMulti.group(3)!);
+        final lineTotal = _parseAmount(mMulti.group(4)!);
+        if (candidateQty > 0 &&
+            candidateQty <= 500 &&
+            unitPrice != null &&
+            lineTotal != null &&
+            lineTotal >= unitPrice &&
+            (unitPrice * candidateQty - lineTotal).abs() <= 100) {
+          name = candidateName;
+          qty = candidateQty;
+          rawPrice = mMulti.group(4);
+        }
+      }
+
+      if (name == null) {
+        final mEnd = priceAtEnd.firstMatch(line);
+        if (mEnd != null) {
+          qty = int.tryParse(mEnd.group(1) ?? '') ?? 1;
+          name = mEnd.group(2)?.trim();
+          rawPrice = mEnd.group(3);
+        } else {
+          final mStart = priceAtStart.firstMatch(line);
+          if (mStart != null) {
+            rawPrice = mStart.group(1);
+            name = mStart.group(2)?.trim();
+          }
         }
       }
 
@@ -610,12 +733,28 @@ Aturan:
           name.length < 2 ||
           RegExp(r'^(?:Rp\.?|IDR)$', caseSensitive: false).hasMatch(name) ||
           !RegExp(r'[A-Za-z]').hasMatch(name)) {
+        // Simpan baris nama produk jika belum ada harga (kemungkinan format 2 baris)
+        if (line.length >= 3 &&
+            RegExp(r'[A-Za-z]{2,}').hasMatch(line) &&
+            !RegExp(r'^[\d\s.,:/#=*_-]+$').hasMatch(line) &&
+            !RegExp(
+              r'^(?:JL\.?|JLN\.?|JALAN|CABANG|OUTLET|PT\.?|CV\.?|NPWP|STRUK|NOTA|BON|SELAMAT|TERIMA)\b',
+              caseSensitive: false,
+            ).hasMatch(line)) {
+          pendingItemName = line;
+        } else {
+          pendingItemName = null;
+        }
         continue;
       }
 
       final price = _parseAmount(rawPrice);
-      if (price == null || price < 100 || price > 100000000) continue;
+      if (price == null || price < 100 || price > 100000000) {
+        pendingItemName = null;
+        continue;
+      }
 
+      pendingItemName = null;
       items.add(
         ReceiptItem(
           name: name,
@@ -629,11 +768,27 @@ Aturan:
   }
 
   static String? _extractMerchant(List<String> lines) {
-    final ignoredLine = RegExp(
-      r'^(?:TANGGAL|DATE|WAKTU|TIME|KASIR|CASHIER|NO\.?|TELP|TELEPON|PHONE|ALAMAT|ADDRESS|STRUK|RECEIPT|NOTA)\b',
+    final knownBrand = RegExp(
+      r'\b(INDOMARET|ALFAMART|ALFAMIDI|SUPERINDO|HYPERMART|TRANSMART|LAWSON|FAMILYMART|CIRCLE\s*K|PERTAMINA|SHELL|MIXUE|KOPI\s*KENANGAN|JANJI\s*JIWA|FORE\s*COFFEE|STARBUCKS|MCDONALD|KFC|HOKBEN|SOLARIA|WARTEG|WARUNG|APOTEK\s*K-?24|KIMIA\s*FARMA|GUARDIAN|WATSONS|MR\.?\s*DIY|GRAMEDIA|ACE\s*HARDWARE|PLN|PDAM|TOKOPEDIA|SHOPEE|GRAB|GOJEK)\b',
       caseSensitive: false,
     );
-    final numericLine = RegExp(r'^[\d\s.,:/#-]+$');
+    for (final line in lines.take(10)) {
+      final brandMatch = knownBrand.firstMatch(line);
+      if (brandMatch != null) {
+        // Jika baris hanya nama brand atau brand pendek, kembalikan baris/brand yang rapi
+        if (line.length <= 28 &&
+            !RegExp(r'^(?:PT\.?|CV\.?)\s', caseSensitive: false).hasMatch(line)) {
+          return line;
+        }
+        return brandMatch.group(1)!.trim();
+      }
+    }
+
+    final ignoredLine = RegExp(
+      r'^(?:TANGGAL|DATE|WAKTU|TIME|KASIR|CASHIER|NO\.?|TELP|TELEPON|PHONE|ALAMAT|ADDRESS|STRUK|RECEIPT|NOTA|BON|JL\.?|JLN\.?|JALAN|KEC\.?|KAB\.?|KOTA|NPWP|CABANG|OUTLET|STORE|SELAMAT\s*DATANG|TERIMA\s*KASIH|COPY|REPRINT|PT\.?\s+INDOMARCO|PT\.?\s+SUMBER\s+ALFARIA)\b',
+      caseSensitive: false,
+    );
+    final numericLine = RegExp(r'^[\d\s.,:/#=*_-]+$');
 
     for (final line in lines.take(8)) {
       if (line.length < 3 ||
@@ -649,16 +804,19 @@ Aturan:
   }
 
   static final _excludedAmountLine = RegExp(
-    r'\b(?:KEMBALI(?:AN)?|CHANGE|TUNAI|CASH|UANG\s*(?:TUNAI|BAYAR)?|DIBAYAR|DISKON|DISCOUNT|POTONGAN|HEMAT|SALDO|POIN)\b',
+    r'\b(?:KEMBALI(?:AN)?|CHANGE|TUNAI|CASH|UANG\s*(?:TUNAI|BAYAR)?|DIBAYAR|DISKON|DISCOUNT|POTONGAN|HEMAT|DISC|SALDO|POIN|TOTAL\s+(?:ITEM|QTY|BARANG|PCS|UNIT)|JML\s*ITEM)\b',
     caseSensitive: false,
   );
 
   static double? _extractLabeledTotal(List<String> lines) {
     final totalLabel = RegExp(
-      r'\b(?:GRAND\s*TOTAL|TOTAL(?:\s+(?:BAYAR|PEMBAYARAN|BELANJA|HARGA|DUE|PAYABLE))?|SUB\s*TOTAL|AMOUNT\s+DUE|JUMLAH(?:\s+(?:BAYAR|TOTAL))?|NOMINAL|PEMBAYARAN|TAGIHAN|PAYABLE)\b',
+      r'\b(?:GRAND\s*T[O0]TAL|T[O0]TAL(?:\s+(?:BAYAR|PEMBAYARAN|BELANJA|HARGA|DUE|PAYABLE|TAGIHAN))?|TTL|HARGA\s*JUAL|NETTO|SUB\s*T[O0]TAL|AMOUNT\s+DUE|JUMLAH(?:\s+(?:BAYAR|TOTAL))?|NOMINAL|PEMBAYARAN|TAGIHAN|PAYABLE|QRIS|NON\s*TUNAI|DEBIT|GOPAY|OVO|DANA|SHOPEEPAY)\b',
       caseSensitive: false,
     );
-    final numberPattern = RegExp(r'\d[\d.,]*(?:\s*(?:ribu|rb|k))?', caseSensitive: false);
+    final numberPattern = RegExp(
+      r'\d[\d.,]*(?:,-|\.-)?(?:\s*(?:ribu|rb|k))?',
+      caseSensitive: false,
+    );
     final candidates = <({int score, int position, double amount})>[];
 
     for (var index = 0; index < lines.length; index++) {
@@ -668,12 +826,13 @@ Aturan:
       }
       final label = lines[index].toLowerCase();
       final score = RegExp(
-        r'grand|bayar|pembayaran|belanja|amount|jumlah|tagihan|payable|nominal',
+        r'grand|bayar|pembayaran|belanja|amount|jumlah|tagihan|payable|nominal|netto|harga\s*jual',
       ).hasMatch(label)
-          ? 2
-          : RegExp(r'sub\s*total').hasMatch(label)
+          ? 3
+          : RegExp(r'sub\s*t[o0]tal|qris|non\s*tunai|debit|gopay|ovo|dana|shopeepay')
+                  .hasMatch(label)
               ? 0
-              : 1;
+              : 2;
 
       for (var offset = 0;
           offset <= 2 && index + offset < lines.length;
@@ -732,7 +891,9 @@ Aturan:
   static double? _parseAmount(String value) {
     final lower = value.toLowerCase();
     final multiplier = RegExp(r'(?:ribu|rb|\bk\b)').hasMatch(lower) ? 1000.0 : 1.0;
-    final cleaned = value.replaceAll(RegExp(r'[^\d.,-]'), '');
+    // Hapus akhiran khas Rupiah seperti ",-" atau ".-" sebelum normalisasi separator
+    final withoutTrailingDash = value.replaceAll(RegExp(r'[.,]-+\s*$'), '');
+    final cleaned = withoutTrailingDash.replaceAll(RegExp(r'[^\d.,-]'), '');
     if (cleaned.isEmpty || cleaned.startsWith('-')) return null;
 
     final lastDot = cleaned.lastIndexOf('.');
@@ -762,7 +923,7 @@ Aturan:
   }
 
   static final _datePattern = RegExp(
-    r'\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}\s+[A-Za-z]+\s+\d{4})\b',
+    r'\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}\s+[A-Za-z]+\s+\d{2,4})\b',
     caseSensitive: false,
   );
   static final _dayMonthYearPattern = RegExp(
@@ -772,7 +933,7 @@ Aturan:
     r'\b(\d{4})[./-](\d{1,2})[./-](\d{1,2})\b',
   );
   static final _namedDatePattern = RegExp(
-    r'\b(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})\b',
+    r'\b(\d{1,2})\s+([A-Za-z]+)\s+(\d{2,4})\b',
     caseSensitive: false,
   );
 
@@ -804,8 +965,10 @@ Aturan:
       if (namedDate != null) {
         final month = _monthNumber(namedDate.group(2)!);
         if (month != null) {
+          var year = int.parse(namedDate.group(3)!);
+          if (year < 100) year += 2000;
           final date = _validDate(
-            int.parse(namedDate.group(3)!),
+            year,
             month,
             int.parse(namedDate.group(1)!),
           );
@@ -817,6 +980,8 @@ Aturan:
   }
 
   static DateTime? _validDate(int year, int month, int day) {
+    final maxYear = DateTime.now().year + 1;
+    if (year < 2015 || year > maxYear) return null;
     if (month < 1 || month > 12 || day < 1 || day > 31) return null;
     final date = DateTime(year, month, day);
     if (date.year != year || date.month != month || date.day != day) {
