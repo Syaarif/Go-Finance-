@@ -85,6 +85,7 @@ Aturan:
       if (apiKey.isEmpty) {
         final rawOcrText = await _extractRawTextSafe(filePath);
         final token = await AwsAuthService.instance.getToken();
+        String? proxyError;
         if (token != null && token.isNotEmpty) {
           try {
             final decoded =
@@ -98,7 +99,8 @@ Aturan:
             ReceiptAnalysisModel? parsed;
             if (rawText != null && rawText.isNotEmpty) {
               parsed = parseGeminiJson(rawText);
-            } else if (decoded.containsKey('total_amount') ||
+            } else if (decoded.containsKey('merchant') ||
+                decoded.containsKey('total_amount') ||
                 decoded.containsKey('amount') ||
                 decoded.containsKey('data') ||
                 decoded.containsKey('error')) {
@@ -107,13 +109,27 @@ Aturan:
             if (parsed != null) {
               return _ensureItemsPresent(parsed, rawOcrText: rawOcrText);
             }
+            proxyError = 'Format respon server tidak dikenali.';
           } on ReceiptAnalysisException {
             rethrow;
           } catch (e) {
+            proxyError = e.toString().replaceFirst('Exception: ', '');
             debugPrint('[ReceiptScan] AWS proxy fallback ke OCR lokal: $e');
           }
+        } else {
+          proxyError = 'Sesi login belum aktif.';
         }
-        return await analyzeOfflineOcr(filePath: filePath);
+
+        try {
+          return await analyzeOfflineOcr(filePath: filePath);
+        } on ReceiptAnalysisException catch (ocrErr) {
+          if (proxyError != null) {
+            throw ReceiptAnalysisException(
+              'Scan gagal: $proxyError',
+            );
+          }
+          throw ocrErr;
+        }
       }
 
       final body = jsonEncode({
@@ -429,9 +445,9 @@ Aturan:
       return parseRecognizedText(recognizedText.text);
     } on ReceiptAnalysisException {
       rethrow;
-    } on PlatformException {
-      throw const ReceiptAnalysisException(
-        'Tidak dapat membaca gambar. Coba pilih foto JPG atau PNG yang lebih jelas.',
+    } on PlatformException catch (e) {
+      throw ReceiptAnalysisException(
+        'Tidak dapat membaca gambar (${e.message ?? e.code}). Coba foto ulang yang lebih jelas.',
       );
     } on FileSystemException {
       throw const ReceiptAnalysisException('File struk tidak dapat dibaca.');

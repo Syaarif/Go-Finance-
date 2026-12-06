@@ -1,16 +1,2 @@
-# Safe keep rules for flutter_local_notifications scheduled notifications & Gson serialization
--keep class com.dexterous.flutterlocalnotifications.models.** { *; }
--keep class com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver { *; }
--keep class com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver { *; }
--keep class com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver { *; }
--keepattributes Signature, InnerClasses, EnclosingMethod
--keep,allowshrinking class com.google.gson.reflect.TypeToken
--keep,allowshrinking class * extends com.google.gson.reflect.TypeToken
--dontwarn com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions$Builder
--dontwarn com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
--dontwarn com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions$Builder
--dontwarn com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
--dontwarn com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions$Builder
--dontwarn com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
--dontwarn com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions$Builder
--dontwarn com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
