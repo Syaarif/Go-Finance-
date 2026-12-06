@@ -305,16 +305,23 @@ class AwsApiService {
     required String targetDate,
     required String friendUserId,
   }) async {
-    final res = await http.post(
-      Uri.parse('${AwsConfig.apiBaseUrl}/shared-savings'),
-      headers: await _authHeaders(),
-      body: jsonEncode({
-        'title': title,
-        'target_amount': targetAmount,
-        'target_date': targetDate,
-        'friend_user_id': friendUserId,
-      }),
-    );
+    final res = await http
+        .post(
+          Uri.parse('${AwsConfig.apiBaseUrl}/shared-savings'),
+          headers: await _authHeaders(),
+          body: jsonEncode({
+            'title': title,
+            'target_amount': targetAmount,
+            'target_date': targetDate,
+            'friend_user_id': friendUserId,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    if (res.statusCode == 404) {
+      throw Exception(
+        'Endpoint /shared-savings belum terpasang di AWS API Gateway & Lambda.',
+      );
+    }
     if (res.statusCode != 201 && res.statusCode != 200) {
       throw Exception('Gagal membuat tabungan bersama (${res.statusCode}): ${res.body}');
     }

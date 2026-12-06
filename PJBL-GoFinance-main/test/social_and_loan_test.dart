@@ -133,4 +133,28 @@ void main() {
     expect(ok, isFalse);
     expect(social.error, isNotNull);
   });
+
+  test('SharedSavingModel.fromJson mendukung format snake_case dari AWS RDS', () {
+    final model = SharedSavingModel.fromJson({
+      'id': 7,
+      'title': 'Liburan ke Bali',
+      'target_amount': '250000.00',
+      'current_amount': 50000,
+      'target_date': '2027-01-15',
+      'members': [
+        {
+          'user_id': 1,
+          'full_name': 'Andi',
+          'contributed_amount': '50000.00',
+        },
+      ],
+    });
+    expect(model.id, '7');
+    expect(model.title, 'Liburan ke Bali');
+    expect(model.targetAmount, 250000);
+    expect(model.currentAmount, 50000);
+    expect(model.members.first.userId, '1');
+    expect(model.members.first.name, 'Andi');
+    expect(model.members.first.contributedAmount, 50000);
+  });
 }

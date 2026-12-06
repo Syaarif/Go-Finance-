@@ -190,12 +190,17 @@ class SharedSavingMember {
         'contributedAmount': contributedAmount,
       };
 
+  static double _toDouble(dynamic v) {
+    if (v is num) return v.toDouble();
+    return double.tryParse(v?.toString() ?? '') ?? 0.0;
+  }
+
   factory SharedSavingMember.fromJson(Map<String, dynamic> json) =>
       SharedSavingMember(
-        userId: json['userId'].toString(),
-        name: json['name'].toString(),
+        userId: (json['userId'] ?? json['user_id'] ?? '').toString(),
+        name: (json['name'] ?? json['full_name'] ?? 'Pengguna').toString(),
         contributedAmount:
-            (json['contributedAmount'] as num?)?.toDouble() ?? 0.0,
+            _toDouble(json['contributedAmount'] ?? json['contributed_amount']),
       );
 }
 
@@ -244,13 +249,20 @@ class SharedSavingModel {
         'members': members.map((m) => m.toJson()).toList(),
       };
 
+  static double _toDouble(dynamic v) {
+    if (v is num) return v.toDouble();
+    return double.tryParse(v?.toString() ?? '') ?? 0.0;
+  }
+
   factory SharedSavingModel.fromJson(Map<String, dynamic> json) =>
       SharedSavingModel(
         id: json['id'].toString(),
-        title: json['title'].toString(),
-        targetAmount: (json['targetAmount'] as num).toDouble(),
-        currentAmount: (json['currentAmount'] as num?)?.toDouble() ?? 0.0,
-        targetDate: DateTime.tryParse(json['targetDate']?.toString() ?? '') ??
+        title: (json['title'] ?? '').toString(),
+        targetAmount: _toDouble(json['targetAmount'] ?? json['target_amount']),
+        currentAmount:
+            _toDouble(json['currentAmount'] ?? json['current_amount']),
+        targetDate: DateTime.tryParse(
+                (json['targetDate'] ?? json['target_date'])?.toString() ?? '') ??
             DateTime.now().add(const Duration(days: 30)),
         members: (json['members'] as List<dynamic>? ?? [])
             .map((m) => SharedSavingMember.fromJson(
