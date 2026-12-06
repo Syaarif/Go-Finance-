@@ -14,8 +14,8 @@ import 'package:go_finance/features/transactions/models/transaction_model.dart';
 
 class ReceiptAnalysisService {
   static const List<String> _geminiModels = [
-    'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
+    'gemini-2.5-flash',
     'gemini-2.0-flash',
   ];
 
@@ -49,55 +49,45 @@ class ReceiptAnalysisService {
       final base64Image = base64Encode(bytes);
 
       final todayStr = DateTime.now().toIso8601String().split('T').first;
-      final prompt = '''
-Kamu adalah asisten pembaca struk/nota pembayaran berbahasa Indonesia.
-Analisis gambar struk pembayaran ini dan urai seluruh isi pembeliannya. Kembalikan HANYA JSON valid dengan format berikut:
-{
-  "merchant": "Nama toko, penyedia tagihan, atau tempat pembayaran",
-  "amount": 0,
-  "date": "YYYY-MM-DD",
-  "category": "belanja | makananMinuman | tagihan | transportasi | lainnya",
-  "summary": "Ringkasan singkat isi struk, misal: Belanja 3 item di Indomaret",
-  "items": [
-    {
-      "name": "Nama produk atau item tagihan",
-      "qty": 1,
-      "price": 15000,
-      "category": "belanja | makananMinuman | tagihan | transportasi | lainnya"
-    }
-  ]
-}
 
-Aturan:
-- Format angka Indonesia menggunakan titik "." sebagai pemisah ribuan (contoh: 15.000 = 15000, Rp 32.500,- = 32500) dan koma ",00" sebagai desimal sen.
-- "amount" harus berupa angka murni TOTAL pembayaran akhir (GRAND TOTAL / TOTAL BAYAR / TOTAL BELANJA setelah diskon dan pajak), bukan SUBTOTAL sebelum diskon, bukan uang TUNAI/CASH yang diberikan pembeli, dan bukan KEMBALIAN.
-- "date" harus format YYYY-MM-DD (perhatikan format tanggal Indonesia DD/MM/YYYY atau DD-MM-YY). Jika tanggal tidak terbaca atau tidak ada di struk, gunakan "$todayStr".
-- Untuk "merchant", utamakan nama merek/toko yang dikenal (misal "Indomaret", "Alfamart", "Pertamina", "Kopi Kenangan") daripada nama PT atau alamat jalan.
-- Urai setiap produk/item yang dibeli atau tagihan yang dibayar ke dalam array "items" beserta kategori masing-masing produk.
-- Pada format struk Indonesia (misal "INDOMIE GORENG 2 3.100 6.200" atau 2 baris "TEH PUCUK" / "2 x 3.500 7.000"), "qty" adalah jumlah barang (2) dan "price" adalah TOTAL harga baris tersebut (6200 / 7000), BUKAN harga satuan.
-- Jangan masukkan baris TUNAI, KEMBALI, DISKON, PPN/PB1, TOTAL ITEM, atau metode bayar (QRIS/DEBIT) ke dalam "items".
-- Pilih "category" paling sesuai untuk struk dan setiap item:
-  - "belanja" untuk kebutuhan rumah tangga, minimarket, supermarket, barang retail
-  - "makananMinuman" untuk makanan, minuman, snack, kopi, restoran, kafe
-  - "tagihan" untuk listrik/PLN, air/PDAM, internet/WiFi, pulsa, BPJS, cicilan, pajak/biaya layanan
-  - "transportasi" untuk bensin/SPBU, parkir, tol, ojek online, tiket transportasi
-  - "lainnya" jika tidak masuk kategori di atas
-- Jika gambar bukan struk atau sama sekali tidak terbaca, kembalikan {"error": "Struk tidak terbaca. Pastikan foto fokus dan cukup terang."}.
-''';
+      // Jalankan OCR lokal + ambil token paralel agar lebih cepat dan kita punya
+      // kandidat baris TOTAL lebih awal untuk mempercepat AI.
+      final ocrFuture = _extractRawTextSafe(filePath);
+      final tokenFuture = apiKey.isEmpty
+          ? AwsAuthService.instance.getToken()
+          : Future<String?>.value(null);
+      final results = await Future.wait<Object?>([ocrFuture, tokenFuture]);
+      final rawOcrText = results[0] as String?;
+      final token = results[1] as String?;
+
+      // Cek apakah OCR lokal sudah berhasil menemukan baris TOTAL berlabel
+      final ReceiptAnalysisModel? fastLocalResult =
+          (rawOcrText != null && rawOcrText.isNotEmpty)
+              ? _tryFastLocalTotal(rawOcrText)
+              : null;
+
+      final prompt = buildReceiptPrompt(
+        todayStr: todayStr,
+        rawOcrText: rawOcrText,
+      );
 
       // Jika API key tidak ditanam di APK, gunakan AWS Lambda proxy (/receipts/analyze)
       if (apiKey.isEmpty) {
-        final rawOcrText = await _extractRawTextSafe(filePath);
-        final token = await AwsAuthService.instance.getToken();
         String? proxyError;
         if (token != null && token.isNotEmpty) {
           try {
+            // Jika OCR lokal sudah menemukan TOTAL berlabel, beri AI batas 5 detik
+            // agar user tidak menunggu lama; jika belum, beri 12 detik.
+            final proxyTimeout = fastLocalResult != null
+                ? const Duration(seconds: 5)
+                : const Duration(seconds: 12);
             final decoded =
                 await AwsApiService.instance.analyzeReceiptWithGeminiProxy(
               base64Image: base64Image,
               mimeType: mimeType,
               prompt: prompt,
               rawText: rawOcrText,
+              timeout: proxyTimeout,
             );
             final rawText = extractResponseText(decoded);
             ReceiptAnalysisModel? parsed;
@@ -115,6 +105,7 @@ Aturan:
             }
             proxyError = 'Format respon server tidak dikenali.';
           } on ReceiptAnalysisException {
+            if (fastLocalResult != null) return fastLocalResult;
             rethrow;
           } catch (e) {
             proxyError = e.toString().replaceFirst('Exception: ', '');
@@ -124,7 +115,13 @@ Aturan:
           proxyError = 'Sesi login belum aktif.';
         }
 
+        if (fastLocalResult != null) {
+          return fastLocalResult;
+        }
         try {
+          if (rawOcrText != null && rawOcrText.isNotEmpty) {
+            return parseRecognizedText(rawOcrText);
+          }
           return await analyzeOfflineOcr(filePath: filePath);
         } on ReceiptAnalysisException catch (ocrErr) {
           if (proxyError != null) {
@@ -136,32 +133,35 @@ Aturan:
         }
       }
 
-      final body = jsonEncode({
-        'contents': [
-          {
-            'parts': [
-              {'text': prompt},
-              {
-                'inline_data': {
-                  'mime_type': mimeType,
-                  'data': base64Image,
-                },
-              },
-            ],
-          },
-        ],
-        'generationConfig': {
-          'temperature': 0.1,
-          'responseMimeType': 'application/json',
-        },
-      });
-
       ReceiptAnalysisException? lastError;
 
       for (final model in _geminiModels) {
         final uri = Uri.parse(
           'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey',
         );
+        final generationConfig = <String, dynamic>{
+          'temperature': 0.1,
+          'maxOutputTokens': 512,
+          'responseMimeType': 'application/json',
+          if (model.startsWith('gemini-2.5'))
+            'thinkingConfig': const {'thinkingBudget': 0},
+        };
+        final body = jsonEncode({
+          'contents': [
+            {
+              'parts': [
+                {'text': prompt},
+                {
+                  'inline_data': {
+                    'mime_type': mimeType,
+                    'data': base64Image,
+                  },
+                },
+              ],
+            },
+          ],
+          'generationConfig': generationConfig,
+        });
 
         try {
           debugPrint('[ReceiptScan] Mengirim ke model $model...');
@@ -171,7 +171,11 @@ Aturan:
                 headers: const {'Content-Type': 'application/json'},
                 body: body,
               )
-              .timeout(const Duration(seconds: 12));
+              .timeout(
+                fastLocalResult != null
+                    ? const Duration(seconds: 5)
+                    : const Duration(seconds: 9),
+              );
 
           if (response.statusCode == 200) {
             final decoded = jsonDecode(response.body) as Map<String, dynamic>;
@@ -233,8 +237,14 @@ Aturan:
       }
 
       // Fallback cepat ke OCR lokal jika semua model Gemini sibuk/timeout/offline
+      if (fastLocalResult != null) {
+        return fastLocalResult;
+      }
       try {
         debugPrint('[ReceiptScan] Fallback ke OCR lokal...');
+        if (rawOcrText != null && rawOcrText.isNotEmpty) {
+          return parseRecognizedText(rawOcrText);
+        }
         return await analyzeOfflineOcr(filePath: filePath);
       } catch (_) {
         throw lastError ??
@@ -249,6 +259,76 @@ Aturan:
           await file.delete();
         }
       } catch (_) {}
+    }
+  }
+
+  /// Membangun prompt ringkas yang memprioritaskan pencarian tulisan TOTAL
+  /// dengan menyertakan petunjuk baris TOTAL hasil OCR lokal bila tersedia.
+  static String buildReceiptPrompt({
+    required String todayStr,
+    String? rawOcrText,
+  }) {
+    final totalHints = (rawOcrText != null && rawOcrText.isNotEmpty)
+        ? extractTotalFocusLines(rawOcrText)
+        : const <String>[];
+    final hintBlock = totalHints.isNotEmpty
+        ? '\nPetunjuk baris TOTAL dari OCR lokal (prioritaskan cek baris ini terlebih dahulu):\n${totalHints.join('\n')}\n'
+        : '';
+
+    return '''
+Kamu adalah pembaca struk Indonesia super cepat. PRIORITAS UTAMA: temukan tulisan TOTAL / GRAND TOTAL / TOTAL BAYAR / TOTAL BELANJA untuk nilai "amount" secepat mungkin, lalu isi merchant, tanggal, kategori, dan items.
+Kembalikan HANYA JSON valid:
+{"merchant":"Nama toko","amount":0,"date":"YYYY-MM-DD","category":"belanja|makananMinuman|tagihan|transportasi|lainnya","summary":"Ringkasan singkat","items":[{"name":"Nama item","qty":1,"price":15000,"category":"belanja|makananMinuman|tagihan|transportasi|lainnya"}]}
+$hintBlock
+Aturan singkat:
+- Titik "." di struk Indonesia adalah pemisah ribuan (15.000 = 15000, Rp 32.500,- = 32500).
+- "amount" WAJIB nominal TOTAL akhir pembayaran, BUKAN SUBTOTAL, BUKAN TUNAI/CASH, BUKAN KEMBALIAN, BUKAN TOTAL ITEM.
+- "date" format YYYY-MM-DD (ubah DD/MM/YYYY atau DD-MM-YY ke YYYY-MM-DD). Jika tidak ada, pakai "$todayStr".
+- "merchant" utamakan nama merek/toko (misal Indomaret, Alfamart, Kopi Kenangan) dibanding nama PT/alamat.
+- Pada item (misal "INDOMIE 2 3.100 6.200"), "qty"=2 dan "price"=6200 (total baris). Abaikan TUNAI/KEMBALI/DISKON/PPN/QRIS dari items.
+- Jika bukan struk/tidak terbaca: {"error":"Struk tidak terbaca. Pastikan foto fokus dan cukup terang."}
+''';
+  }
+
+  /// Menyaring baris yang mengandung kata kunci TOTAL/BAYAR untuk membantu AI
+  /// langsung mengunci nominal total pembayaran.
+  static List<String> extractTotalFocusLines(String rawText) {
+    final totalHintPattern = RegExp(
+      r'\b(?:GRAND\s*T[O0]TAL|T[O0]TAL(?:\s+(?:BAYAR|PEMBAYARAN|BELANJA|HARGA|TAGIHAN))?|TTL|HARGA\s*JUAL|NETTO|JUMLAH\s*BAYAR|TAGIHAN|QRIS|BAYAR)\b',
+      caseSensitive: false,
+    );
+    final lines = rawText
+        .split(RegExp(r'[\r\n]+'))
+        .map((l) => l.trim().replaceAll(RegExp(r'\s+'), ' '))
+        .where((l) => l.isNotEmpty)
+        .toList();
+
+    final hints = <String>[];
+    for (var i = 0; i < lines.length; i++) {
+      if (totalHintPattern.hasMatch(lines[i]) &&
+          !_excludedAmountLine.hasMatch(lines[i])) {
+        hints.add(lines[i]);
+        if (i + 1 < lines.length &&
+            RegExp(r'\d').hasMatch(lines[i + 1]) &&
+            !_excludedAmountLine.hasMatch(lines[i + 1])) {
+          hints.add(lines[i + 1]);
+        }
+      }
+    }
+    return hints.take(6).toList();
+  }
+
+  static ReceiptAnalysisModel? _tryFastLocalTotal(String rawOcrText) {
+    try {
+      final lines = rawOcrText
+          .split(RegExp(r'[\r\n]+'))
+          .map((l) => l.trim().replaceAll(RegExp(r'\s+'), ' '))
+          .where((l) => l.isNotEmpty)
+          .toList();
+      if (_extractLabeledTotal(lines) == null) return null;
+      return parseRecognizedText(rawOcrText);
+    } catch (_) {
+      return null;
     }
   }
 

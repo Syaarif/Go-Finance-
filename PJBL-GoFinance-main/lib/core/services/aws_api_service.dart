@@ -398,6 +398,7 @@ class AwsApiService {
     required String mimeType,
     required String prompt,
     String? rawText,
+    Duration timeout = const Duration(seconds: 12),
   }) async {
     final res = await http
         .post(
@@ -411,7 +412,7 @@ class AwsApiService {
               'raw_text': rawText.trim(),
           }),
         )
-        .timeout(const Duration(seconds: 30));
+        .timeout(timeout);
     if (res.statusCode == 200) {
       return Map<String, dynamic>.from(jsonDecode(res.body) as Map);
     }

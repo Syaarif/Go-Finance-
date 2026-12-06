@@ -244,5 +244,27 @@ QRIS 7.000
       expect(parsed.amount, 32500);
       expect(parsed.date, DateTime(2026, 12, 7));
     });
+
+    test('extractTotalFocusLines isolates TOTAL rows and excludes TUNAI/KEMBALI', () {
+      const ocrText = '''
+INDOMARET
+ROTI TAWAR 15.000
+TOTAL BELANJA
+Rp 15.000,-
+TUNAI Rp 50.000,-
+KEMBALI Rp 35.000,-
+''';
+      final hints = ReceiptAnalysisService.extractTotalFocusLines(ocrText);
+      expect(hints, containsAll(['TOTAL BELANJA', 'Rp 15.000,-']));
+      expect(hints.any((l) => l.contains('TUNAI')), isFalse);
+      expect(hints.any((l) => l.contains('KEMBALI')), isFalse);
+
+      final prompt = ReceiptAnalysisService.buildReceiptPrompt(
+        todayStr: '2026-12-07',
+        rawOcrText: ocrText,
+      );
+      expect(prompt, contains('Petunjuk baris TOTAL dari OCR lokal'));
+      expect(prompt, contains('TOTAL BELANJA'));
+    });
   });
 }
