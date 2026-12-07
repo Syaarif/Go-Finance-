@@ -446,7 +446,7 @@ class _PeerLoansTabSection extends StatelessWidget {
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Text(
-                  'Pinjamkan uang lewat chat teman, lalu lunasi dengan scan kode referral unik.',
+                  'Pinjamkan uang lewat chat teman, lalu lunasi dengan memasukkan kode referral unik.',
                   style: AppTextStyles.footnote.copyWith(
                     color: context.colors.textPrimary,
                   ),

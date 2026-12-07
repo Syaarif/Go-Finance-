@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import 'package:go_finance/core/theme/app_colors.dart';
@@ -361,9 +359,8 @@ class PeerLoanCard extends StatelessWidget {
                         borderRadius:
                             BorderRadius.circular(AppSpacing.radiusSm)),
                   ),
-                  icon: const Icon(Icons.qr_code_scanner_rounded,
-                      size: 18),
-                  label: const Text('Scan & Bayar',
+                  icon: const Icon(Icons.payments_outlined, size: 18),
+                  label: const Text('Bayar dengan Kode',
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   onPressed: () =>
                       _showScanDialog(context, loan),
@@ -376,38 +373,6 @@ class PeerLoanCard extends StatelessWidget {
     );
   }
 
-  Future<void> _scanReferralFromImage(
-    BuildContext dialogCtx,
-    TextEditingController ctrl,
-    ImageSource source,
-  ) async {
-    try {
-      final picker = ImagePicker();
-      final picked = await picker.pickImage(source: source);
-      if (picked == null) return;
-      final input = InputImage.fromFilePath(picked.path);
-      final recognizer = TextRecognizer();
-      try {
-        final recognized = await recognizer.processImage(input);
-        final match = RegExp(r'GF-LN-[A-Z0-9]{4,10}', caseSensitive: false)
-            .firstMatch(recognized.text);
-        if (match != null) {
-          ctrl.text = match.group(0)!.toUpperCase();
-        } else if (dialogCtx.mounted) {
-          ScaffoldMessenger.of(dialogCtx).showSnackBar(
-            SnackBar(
-              content: const Text('Kode referral GF-LN-... tidak terdeteksi.'),
-              backgroundColor: dialogCtx.colors.warning,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        }
-      } finally {
-        await recognizer.close();
-      }
-    } catch (_) {}
-  }
-
   void _showScanDialog(BuildContext context, PeerLoan loan) {
     final ctrl = TextEditingController();
     showDialog(
@@ -417,40 +382,18 @@ class PeerLoanCard extends StatelessWidget {
         shape: RoundedRectangleBorder(
             borderRadius:
                 BorderRadius.circular(AppSpacing.radiusCard)),
-        title: Text('Scan / Masukkan Kode Referral',
+        title: Text('Masukkan Kode Referral',
             style: AppTextStyles.sheetTitle
                 .copyWith(color: ctx.colors.textPrimary)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Scan atau masukkan kode referral unik dari ${loan.lenderName} untuk mengubah status menjadi Lunas dan memotong saldo aktif.',
+              'Masukkan kode referral unik dari ${loan.lenderName} untuk mengubah status menjadi Lunas dan memotong saldo aktif.',
               style: AppTextStyles.footnote
                   .copyWith(color: ctx.colors.mutedText),
             ),
             const SizedBox(height: AppSpacing.md),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _scanReferralFromImage(
-                        ctx, ctrl, ImageSource.camera),
-                    icon: const Icon(Icons.camera_alt_outlined, size: 16),
-                    label: const Text('Kamera'),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _scanReferralFromImage(
-                        ctx, ctrl, ImageSource.gallery),
-                    icon: const Icon(Icons.photo_library_outlined, size: 16),
-                    label: const Text('Galeri'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.sm),
             TextField(
               controller: ctrl,
               textCapitalization: TextCapitalization.characters,
