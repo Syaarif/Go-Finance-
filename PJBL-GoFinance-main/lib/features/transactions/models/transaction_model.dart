@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 /// Enum tipe transaksi: pemasukan atau pengeluaran.
 enum TransactionType { pemasukan, pengeluaran }
 
+/// Jenis frekuensi pemasukan: harian (uang jajan, dll) atau bulanan (gaji, dll).
+enum IncomeFrequency { harian, bulanan }
+
 /// Enum kategori transaksi yang tersedia.
 enum TransactionCategory {
   semua,
@@ -132,6 +135,7 @@ class TransactionModel {
   final TransactionCategory category;
   final DateTime date;
   final String? note;
+  final IncomeFrequency? incomeFrequency;
 
   const TransactionModel({
     required this.id,
@@ -142,9 +146,24 @@ class TransactionModel {
     required this.category,
     required this.date,
     this.note,
+    this.incomeFrequency,
   });
 
   bool get isIncome => type == TransactionType.pemasukan;
+
+  /// Menentukan apakah pemasukan bersifat bulanan (misal gaji) atau harian (uang jajan).
+  bool get isMonthlyIncome {
+    if (!isIncome) return false;
+    if (incomeFrequency != null) {
+      return incomeFrequency == IncomeFrequency.bulanan;
+    }
+    final text = '$title $subtitle ${note ?? ''}'.toLowerCase();
+    if (RegExp(r'\b(harian|jajan|saku|ongkos|tips?)\b').hasMatch(text)) {
+      return false;
+    }
+    return RegExp(r'\b(bulanan|gaji|salary|tunjangan|payroll)\b')
+        .hasMatch(text);
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -155,9 +174,20 @@ class TransactionModel {
         'category': category.name,
         'date': date.toIso8601String(),
         'note': note,
+        if (incomeFrequency != null) 'incomeFrequency': incomeFrequency!.name,
       };
 
   factory TransactionModel.fromJson(Map<String, dynamic> json) {
+    final freqRaw = json['incomeFrequency'] as String?;
+    IncomeFrequency? parsedFreq;
+    if (freqRaw != null) {
+      for (final f in IncomeFrequency.values) {
+        if (f.name == freqRaw) {
+          parsedFreq = f;
+          break;
+        }
+      }
+    }
     return TransactionModel(
       id: json['id'] as String? ?? UniqueKey().toString(),
       title: json['title'] as String? ?? 'Transaksi',
@@ -172,6 +202,7 @@ class TransactionModel {
       ),
       date: DateTime.tryParse(json['date'] as String? ?? '') ?? DateTime.now(),
       note: json['note'] as String?,
+      incomeFrequency: parsedFreq,
     );
   }
 }

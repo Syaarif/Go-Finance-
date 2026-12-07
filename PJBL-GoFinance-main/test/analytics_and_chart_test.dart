@@ -81,7 +81,19 @@ void main() {
       expect(report.unnecessaryExpenses, isNotEmpty);
       expect(report.potentialExtraMonthlySavings, greaterThan(0));
       expect(report.projectedTotalMonthlySavings, greaterThan(0));
+      // Realistis: gaji bulanan tidak dikalikan 30x, proyeksi <= total pemasukan bulanan
+      expect(report.projectedTotalMonthlySavings, lessThanOrEqualTo(6000000));
       expect(report.aiRecommendations, isNotEmpty);
+
+      // Pastikan analisis 7 hari dan 30 hari menghasilkan angka yang berbeda
+      final report7 = FinancialAiAnalystService().buildLocalReport(
+        transactions: txs,
+        periodDays: 7,
+      );
+      expect(report7.analyzedDays, 7);
+      expect(report.analyzedDays, 30);
+      expect(report7.dailyAvgExpense, isNot(equals(report.dailyAvgExpense)));
+      expect(report7.dailyAvgIncome, isNot(equals(report.dailyAvgIncome)));
     });
   });
 

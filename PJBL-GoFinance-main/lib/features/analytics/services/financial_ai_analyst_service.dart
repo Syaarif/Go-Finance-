@@ -77,6 +77,15 @@ class FinancialAiAnalystService {
       );
       if (aiEnhancement == null) return baseline;
 
+      final double aiRecommendedRate =
+          aiEnhancement.recommendedSavingPercent ??
+              baseline.recommendedSavingRatePercent;
+      final double recommendedMonthlySavings =
+          baseline.recommendedSavingRatePercent > 0
+              ? baseline.recommendedMonthlySavings *
+                  (aiRecommendedRate / baseline.recommendedSavingRatePercent)
+              : baseline.recommendedMonthlySavings;
+
       return FinancialAnalysisReport(
         generatedAt: baseline.generatedAt,
         analyzedDays: baseline.analyzedDays,
@@ -85,16 +94,8 @@ class FinancialAiAnalystService {
         dailyAvgIncome: baseline.dailyAvgIncome,
         dailyAvgExpense: baseline.dailyAvgExpense,
         currentSavingRatePercent: baseline.currentSavingRatePercent,
-        recommendedSavingRatePercent:
-            aiEnhancement.recommendedSavingPercent ??
-                baseline.recommendedSavingRatePercent,
-        recommendedMonthlySavings: baseline.totalIncome > 0
-            ? (baseline.dailyAvgIncome *
-                30 *
-                (aiEnhancement.recommendedSavingPercent ??
-                    baseline.recommendedSavingRatePercent) /
-                100)
-            : baseline.recommendedMonthlySavings,
+        recommendedSavingRatePercent: aiRecommendedRate,
+        recommendedMonthlySavings: recommendedMonthlySavings,
         potentialExtraMonthlySavings: baseline.potentialExtraMonthlySavings,
         projectedTotalMonthlySavings: baseline.projectedTotalMonthlySavings,
         projectedYearlySavings: baseline.projectedYearlySavings,
@@ -129,9 +130,11 @@ class FinancialAiAnalystService {
       return !d.isBefore(startDate) && !d.isAfter(today);
     }).toList();
 
-    final sourceTx = windowTx.isNotEmpty ? windowTx : transactions;
+    final sourceTx = windowTx;
 
     double totalIncome = 0;
+    double monthlyTypeIncome = 0;
+    double dailyTypeIncome = 0;
     double totalExpense = 0;
     final Map<DateTime, _DayTotals> dailyMap = {};
 
@@ -148,6 +151,11 @@ class FinancialAiAnalystService {
 
       if (tx.isIncome) {
         totalIncome += tx.amount;
+        if (tx.isMonthlyIncome) {
+          monthlyTypeIncome += tx.amount;
+        } else {
+          dailyTypeIncome += tx.amount;
+        }
         dailyMap[day]!.income += tx.amount;
       } else {
         totalExpense += tx.amount;
@@ -170,33 +178,34 @@ class FinancialAiAnalystService {
         )
         .toList();
 
-    // Hitung jumlah hari aktif yang relevan untuk rata-rata harian
-    int activeSpanDays = periodDays;
-    if (sourceTx.isNotEmpty) {
-      final dates = sourceTx
-          .map((t) => DateTime(t.date.year, t.date.month, t.date.day))
-          .toList()
-        ..sort();
-      final span = today.difference(dates.first).inDays + 1;
-      activeSpanDays = span.clamp(1, periodDays);
-    }
+    // Gunakan rentang periode penuh (7 atau 30 hari) agar hasil analisis 7 hari
+    // dan 30 hari selalu berbeda dan tidak menggelembung jika baru mencatat 1-2 hari.
+    final int activeSpanDays = periodDays;
 
+    // Rata-rata pengeluaran & pemasukan harian selama periode terpilih
     final double dailyAvgIncome = totalIncome / activeSpanDays;
     final double dailyAvgExpense = totalExpense / activeSpanDays;
 
-    // Rasio tabungan saat ini
+    // Estimasi pemasukan bulanan yang realistis:
+    // - Pemasukan bulanan (gaji, dll.) tidak dikalikan 30 lagi.
+    // - Pemasukan harian (uang jajan, dll.) diskalakan ke 30 hari berdasarkan periode.
+    final double monthlyIncomeEst =
+        monthlyTypeIncome + (dailyTypeIncome / activeSpanDays) * 30.0;
+    final double monthlyExpenseEst = dailyAvgExpense * 30.0;
+
+    // Rasio tabungan realistis berbasis estimasi bulanan
     double currentSavingRate = 0.0;
-    if (totalIncome > 0) {
+    if (monthlyIncomeEst > 0) {
       currentSavingRate =
-          ((totalIncome - totalExpense) / totalIncome) * 100.0;
+          ((monthlyIncomeEst - monthlyExpenseEst) / monthlyIncomeEst) * 100.0;
     }
 
     // Rekomendasi persentase tabungan ideal
     double recommendedSavingRate;
-    if (totalIncome <= 0) {
+    if (monthlyIncomeEst <= 0) {
       recommendedSavingRate = 20.0;
     } else if (currentSavingRate >= 30) {
-      recommendedSavingRate = math.min(40.0, currentSavingRate.roundToDouble());
+      recommendedSavingRate = math.min(35.0, currentSavingRate.roundToDouble());
     } else if (currentSavingRate >= 20) {
       recommendedSavingRate = 25.0;
     } else if (currentSavingRate >= 10) {
@@ -223,13 +232,14 @@ class FinancialAiAnalystService {
       activeSpanDays: activeSpanDays,
     );
 
-    final double potentialExtraMonthlySavings = unnecessary.fold(
+    final double rawExtraMonthlySavings = unnecessary.fold(
       0.0,
       (sum, item) => sum + item.potentialMonthlySaving,
     );
+    // Penghematan dari pemangkasan pengeluaran tidak mungkin melebihi total pengeluaran bulanan
+    final double potentialExtraMonthlySavings =
+        math.min(rawExtraMonthlySavings, monthlyExpenseEst);
 
-    final double monthlyIncomeEst = dailyAvgIncome * 30;
-    final double monthlyExpenseEst = dailyAvgExpense * 30;
     final double currentMonthlyNet =
         math.max(0.0, monthlyIncomeEst - monthlyExpenseEst);
 
@@ -238,8 +248,12 @@ class FinancialAiAnalystService {
             ? monthlyIncomeEst * (recommendedSavingRate / 100.0)
             : potentialExtraMonthlySavings;
 
-    final double projectedTotalMonthlySavings =
+    // Proyeksi total tabungan bulanan tidak boleh melebihi total pemasukan bulanan
+    final double rawProjectedMonthly =
         currentMonthlyNet + potentialExtraMonthlySavings;
+    final double projectedTotalMonthlySavings = monthlyIncomeEst > 0
+        ? math.min(monthlyIncomeEst, rawProjectedMonthly)
+        : rawProjectedMonthly;
     final double projectedYearlySavings = projectedTotalMonthlySavings * 12;
 
     // Skor kesehatan keuangan (0 - 100)
@@ -274,7 +288,7 @@ class FinancialAiAnalystService {
     final String headline;
     if (sourceTx.isEmpty) {
       headline =
-          'Catat pemasukan dan pengeluaran harianmu agar AI Analyst dapat menghitung target tabungan dan pos pemborosan.';
+          'Belum ada transaksi dalam $periodDays hari terakhir. Catat transaksi atau pilih rentang lain untuk melihat analisis.';
     } else if (currentSavingRate < 0) {
       headline =
           'Pengeluaranmu melebihi pemasukan. Dengan memangkas ${unnecessary.length} pos non-esensial, kamu berpotensi menabung ${fmt.format(potentialExtraMonthlySavings)}/bulan.';

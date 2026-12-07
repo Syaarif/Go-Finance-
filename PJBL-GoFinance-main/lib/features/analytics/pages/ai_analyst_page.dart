@@ -99,7 +99,8 @@ class _AiAnalystPageState extends State<AiAnalystPage> {
         ? 0
         : math.max(
             0.0,
-            (report.dailyAvgIncome - report.dailyAvgExpense) * 30,
+            report.projectedTotalMonthlySavings -
+                report.potentialExtraMonthlySavings,
           );
     final double simulatedTotalMonthlySavings =
         baseMonthlyNet + simulatedCutMonthly;
@@ -242,13 +243,17 @@ class _AiAnalystPageState extends State<AiAnalystPage> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            'PROYEKSI TABUNGAN JIKA DITERAPKAN',
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.85),
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.6,
+                          Flexible(
+                            child: Text(
+                              'ESTIMASI TABUNGAN / BLN ($_periodDays HARI)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.85),
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.6,
+                              ),
                             ),
                           ),
                           Container(

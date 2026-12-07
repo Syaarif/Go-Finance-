@@ -24,6 +24,7 @@ class _AddTransactionPageState extends State<AddTransactionPage>
 
   TransactionType _type = TransactionType.pengeluaran;
   TransactionCategory? _selectedCategory;
+  IncomeFrequency _incomeFrequency = IncomeFrequency.harian;
   double _amount = 0;
   DateTime _date = DateTime.now();
   final _noteController = TextEditingController();
@@ -134,13 +135,19 @@ class _AddTransactionPageState extends State<AddTransactionPage>
         ? TransactionCategory.gaji
         : _selectedCategory!;
     final noteText = _noteController.text.trim();
-    final titleText = (_type == TransactionType.pemasukan && noteText.isNotEmpty)
-        ? noteText
+    final isMonthly = _incomeFrequency == IncomeFrequency.bulanan;
+    final incomeLabel =
+        isMonthly ? 'Pemasukan Bulanan' : 'Pemasukan Harian';
+    final titleText = (_type == TransactionType.pemasukan)
+        ? (noteText.isNotEmpty ? noteText : incomeLabel)
+        : resolvedCategory.label;
+    final subtitleText = (_type == TransactionType.pemasukan)
+        ? incomeLabel
         : resolvedCategory.label;
     final tx = TransactionModel(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       title: titleText,
-      subtitle: resolvedCategory.label,
+      subtitle: subtitleText,
       amount: _amount,
       type: _type,
       category: resolvedCategory,
@@ -152,6 +159,8 @@ class _AddTransactionPageState extends State<AddTransactionPage>
         DateTime.now().minute,
       ),
       note: noteText,
+      incomeFrequency:
+          _type == TransactionType.pemasukan ? _incomeFrequency : null,
     );
     Navigator.of(context).pop(tx);
   }
@@ -219,6 +228,16 @@ class _AddTransactionPageState extends State<AddTransactionPage>
                             onTap: _pickCategory,
                           ),
                           const SizedBox(height: AppSpacing.lg),
+                        ] else ...[
+                          // --- Jenis Pemasukan: Harian / Bulanan ---
+                          const _FieldLabel('Jenis Pemasukan'),
+                          const SizedBox(height: AppSpacing.xs),
+                          _IncomeFrequencySelector(
+                            selected: _incomeFrequency,
+                            onChanged: (freq) =>
+                                setState(() => _incomeFrequency = freq),
+                          ),
+                          const SizedBox(height: AppSpacing.lg),
                         ],
 
                         // --- Nominal ---
@@ -246,6 +265,11 @@ class _AddTransactionPageState extends State<AddTransactionPage>
                         _NoteField(
                           controller: _noteController,
                           focusNode: _noteFocus,
+                          hintOverride: _type == TransactionType.pemasukan
+                              ? (_incomeFrequency == IncomeFrequency.bulanan
+                                  ? 'Misal: Gaji bulanan, tunjangan...'
+                                  : 'Misal: Uang jajan, bonus harian...')
+                              : null,
                         ),
                         const SizedBox(height: AppSpacing.xxl),
 
@@ -571,11 +595,135 @@ class _DateField extends StatelessWidget {
   }
 }
 
+class _IncomeFrequencySelector extends StatelessWidget {
+  final IncomeFrequency selected;
+  final ValueChanged<IncomeFrequency> onChanged;
+
+  const _IncomeFrequencySelector({
+    required this.selected,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: _IncomeFrequencyOption(
+            key: const Key('income_freq_harian'),
+            title: 'Harian',
+            subtitle: 'Uang jajan, dll',
+            icon: Icons.today_rounded,
+            isSelected: selected == IncomeFrequency.harian,
+            onTap: () => onChanged(IncomeFrequency.harian),
+          ),
+        ),
+        const SizedBox(width: AppSpacing.sm),
+        Expanded(
+          child: _IncomeFrequencyOption(
+            key: const Key('income_freq_bulanan'),
+            title: 'Bulanan',
+            subtitle: 'Gaji, tunjangan, dll',
+            icon: Icons.calendar_month_rounded,
+            isSelected: selected == IncomeFrequency.bulanan,
+            onTap: () => onChanged(IncomeFrequency.bulanan),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _IncomeFrequencyOption extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  const _IncomeFrequencyOption({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: 12,
+        ),
+        decoration: BoxDecoration(
+          color: isSelected ? AppColors.softSurface : AppColors.surface,
+          borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+          border: Border.all(
+            color: isSelected ? AppColors.primary : AppColors.border,
+            width: isSelected ? 1.5 : 1.0,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 20,
+              color: isSelected ? AppColors.primary : AppColors.mutedText,
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.inputText.copyWith(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: isSelected
+                          ? AppColors.deepGreen
+                          : context.colors.textPrimary,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.footnote.copyWith(
+                      fontSize: 10,
+                      color: AppColors.mutedText,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _NoteField extends StatelessWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
+  final String? hintOverride;
 
-  const _NoteField({required this.controller, required this.focusNode});
+  const _NoteField({
+    required this.controller,
+    required this.focusNode,
+    this.hintOverride,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -594,7 +742,7 @@ class _NoteField extends StatelessWidget {
         minLines: 3,
         style: AppTextStyles.inputText,
         decoration: InputDecoration(
-          hintText: l10n.transactionNoteExample,
+          hintText: hintOverride ?? l10n.transactionNoteExample,
           hintStyle: AppTextStyles.inputHint,
           border: InputBorder.none,
           isDense: true,

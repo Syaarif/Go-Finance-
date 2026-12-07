@@ -40,11 +40,14 @@ void main() {
     await tester.tapAt(const Offset(10, 10));
     await tester.pump(const Duration(milliseconds: 400));
 
-    // Pindah ke tab Pemasukan -> pemilih kategori disembunyikan
+    // Pindah ke tab Pemasukan -> pemilih kategori disembunyikan, muncul opsi Harian & Bulanan
     await tester.tap(find.text('Pemasukan'));
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('Kategori'), findsNothing);
     expect(find.text('Pilih kategori'), findsNothing);
+    expect(find.text('Jenis Pemasukan'), findsOneWidget);
+    expect(find.text('Harian'), findsOneWidget);
+    expect(find.text('Bulanan'), findsOneWidget);
   });
 }
