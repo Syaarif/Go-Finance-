@@ -127,106 +127,117 @@ class _AnalysisProgressPageState extends State<AnalysisProgressPage>
 
               return Column(
                 children: [
-                  Image.asset(
-                    'assets/images/piggy_icon.png',
-                    width: 40,
-                    height: 40,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    _error != null
-                        ? 'Pemindaian gagal'
-                        : (isComplete
-                            ? l10n.analysisComplete
-                            : l10n.processingReceipt),
-                    style: AppTextStyles.sectionTitle.copyWith(
-                      color: _error != null
-                          ? context.colors.negative
-                          : context.colors.deepGreen,
-                      fontSize: 17,
-                    ),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    _error != null
-                        ? 'Silakan kembali dan foto ulang struk dengan jelas.'
-                        : (isComplete
-                            ? 'Menampilkan hasil scan...'
-                            : 'Mengurai data struk dengan Gemini AI...'),
-                    textAlign: TextAlign.center,
-                    style: AppTextStyles.footnote.copyWith(
-                      color: context.colors.mutedText,
-                      fontSize: 9,
-                    ),
-                  ),
-                  const SizedBox(height: 52),
-                  SizedBox(
-                    width: 118,
-                    height: 118,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        SizedBox.expand(
-                          child: CircularProgressIndicator(
-                            key: const Key('analysis_circular_progress'),
-                            value: progress / 100,
-                            strokeWidth: 9,
-                            backgroundColor: context.colors.softSurface,
-                            color: context.colors.primary,
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        children: [
+                          Image.asset(
+                            'assets/images/piggy_icon.png',
+                            width: 40,
+                            height: 40,
                           ),
-                        ),
-                        Text(
-                          '$progress%',
-                          key: const Key('analysis_progress_value'),
-                          style: AppTextStyles.pageTitle.copyWith(
-                            color: context.colors.primaryText,
-                            fontSize: 17,
+                          const SizedBox(height: 12),
+                          Text(
+                            _error != null
+                                ? 'Pemindaian gagal'
+                                : (isComplete
+                                    ? l10n.analysisComplete
+                                    : l10n.processingReceipt),
+                            textAlign: TextAlign.center,
+                            style: AppTextStyles.sectionTitle.copyWith(
+                              color: _error != null
+                                  ? context.colors.negative
+                                  : context.colors.deepGreen,
+                              fontSize: 17,
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 30),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: LinearProgressIndicator(
-                      key: const Key('analysis_linear_progress'),
-                      value: progress / 100,
-                      minHeight: 8,
-                      backgroundColor: context.colors.softSurface,
-                      color: context.colors.primary,
-                    ),
-                  ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      _error!,
-                      textAlign: TextAlign.center,
-                      style: AppTextStyles.footnote.copyWith(
-                        color: context.colors.negative,
-                        fontSize: 10,
+                          const SizedBox(height: 5),
+                          Text(
+                            _error != null
+                                ? 'Silakan kembali dan foto ulang struk dengan jelas.'
+                                : (isComplete
+                                    ? 'Menampilkan hasil scan...'
+                                    : 'Membaca total Rupiah struk...'),
+                            textAlign: TextAlign.center,
+                            style: AppTextStyles.footnote.copyWith(
+                              color: context.colors.mutedText,
+                              fontSize: 9,
+                            ),
+                          ),
+                          const SizedBox(height: 36),
+                          SizedBox(
+                            width: 118,
+                            height: 118,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                SizedBox.expand(
+                                  child: CircularProgressIndicator(
+                                    key: const Key('analysis_circular_progress'),
+                                    value: progress / 100,
+                                    strokeWidth: 9,
+                                    backgroundColor:
+                                        context.colors.softSurface,
+                                    color: context.colors.primary,
+                                  ),
+                                ),
+                                Text(
+                                  '$progress%',
+                                  key: const Key('analysis_progress_value'),
+                                  style: AppTextStyles.pageTitle.copyWith(
+                                    color: context.colors.primaryText,
+                                    fontSize: 17,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 28),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: LinearProgressIndicator(
+                              key: const Key('analysis_linear_progress'),
+                              value: progress / 100,
+                              minHeight: 8,
+                              backgroundColor: context.colors.softSurface,
+                              color: context.colors.primary,
+                            ),
+                          ),
+                          if (_error != null) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              _error!,
+                              textAlign: TextAlign.center,
+                              style: AppTextStyles.footnote.copyWith(
+                                color: context.colors.negative,
+                                fontSize: 10,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 14),
+                          _AnalysisStep(
+                            label: l10n.uploadingPhoto,
+                            isComplete: progress >= 30,
+                            isActive: progress < 30,
+                          ),
+                          const SizedBox(height: 10),
+                          _AnalysisStep(
+                            label: l10n.readingMerchantDate,
+                            isComplete: progress >= 65,
+                            isActive: progress >= 30 && progress < 65,
+                          ),
+                          const SizedBox(height: 10),
+                          _AnalysisStep(
+                            label: l10n.calculatingItems,
+                            isComplete: isComplete,
+                            isActive: progress >= 65 && !isComplete,
+                          ),
+                          const SizedBox(height: 16),
+                        ],
                       ),
                     ),
-                  ],
-                  const SizedBox(height: 14),
-                  _AnalysisStep(
-                    label: l10n.uploadingPhoto,
-                    isComplete: progress >= 30,
-                    isActive: progress < 30,
                   ),
-                  const SizedBox(height: 10),
-                  _AnalysisStep(
-                    label: l10n.readingMerchantDate,
-                    isComplete: progress >= 65,
-                    isActive: progress >= 30 && progress < 65,
-                  ),
-                  const SizedBox(height: 10),
-                  _AnalysisStep(
-                    label: l10n.calculatingItems,
-                    isComplete: isComplete,
-                    isActive: progress >= 65 && !isComplete,
-                  ),
-                  const Spacer(),
+                  const SizedBox(height: 12),
                   if (_error != null)
                     SizedBox(
                       width: double.infinity,

@@ -209,13 +209,18 @@ class _NavBarItem extends StatelessWidget {
                 colorFilter: ColorFilter.mode(color, BlendMode.srcIn),
               ),
               const SizedBox(height: AppSpacing.xs),
-              Text(
-                label,
-                style: AppTextStyles.navLabel(isActive: isActive).copyWith(
-                  color: color,
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    style: AppTextStyles.navLabel(isActive: isActive).copyWith(
+                      color: color,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
               ),
             ],
           ),
@@ -254,12 +259,17 @@ class _NavBarItemIcon extends StatelessWidget {
             children: [
               Icon(icon, color: color, size: AppSpacing.navIconSize),
               const SizedBox(height: AppSpacing.xs),
-              Text(
-                label,
-                style: AppTextStyles.navLabel(isActive: isActive)
-                    .copyWith(color: color),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    style: AppTextStyles.navLabel(isActive: isActive)
+                        .copyWith(color: color),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ),
             ],
           ),
@@ -299,10 +309,16 @@ class _ScanCenterButton extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: AppSpacing.xxs),
-              Text(
-                label,
-                style: AppTextStyles.scanLabel.copyWith(
-                  color: Theme.of(context).colorScheme.onPrimary,
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: AppTextStyles.scanLabel.copyWith(
+                      color: Theme.of(context).colorScheme.onPrimary,
+                    ),
+                  ),
                 ),
               ),
             ],

@@ -102,4 +102,51 @@ void main() {
       expect(txProvider.totalPengeluaran, 45000);
     },
   );
+
+  testWidgets(
+    'AnalysisProgressPage dan ReceiptResultDialog bebas pixel overflow pada layar sempit',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 568));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({});
+      final txProvider = TransactionProvider();
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider(create: (_) => ThemeProvider()),
+            ChangeNotifierProvider.value(value: txProvider),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            locale: const Locale('id'),
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            supportedLocales: const [Locale('id'), Locale('en')],
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 568),
+                textScaler: TextScaler.linear(1.4),
+              ),
+              child: AnalysisProgressPage(
+                photoPath: 'non_existent_temp.jpg',
+                analysisService: _FakeReceiptAnalysisService(),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(ReceiptResultDialog), findsOneWidget);
+    },
+  );
 }

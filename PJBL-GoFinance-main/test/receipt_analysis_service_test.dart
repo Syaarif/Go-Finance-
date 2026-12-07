@@ -265,6 +265,24 @@ KEMBALI Rp 35.000,-
       );
       expect(prompt, contains('Petunjuk baris TOTAL dari OCR lokal'));
       expect(prompt, contains('TOTAL BELANJA'));
+      expect(prompt, contains('TOTAL PEMBAYARAN AKHIR'));
+      expect(prompt, contains('"items": []'));
+    });
+
+    test('parseGeminiJson accepts close-up total-only JSON and fixes Rupiah OCR typos', () {
+      final parsed = ReceiptAnalysisService.parseGeminiJson('''
+{
+  "merchant": "",
+  "amount": "Rp 15.OOO,-",
+  "date": "2026-12-07",
+  "category": "belanja",
+  "items": []
+}
+''');
+
+      expect(parsed.merchant, 'Transaksi Struk');
+      expect(parsed.amount, 15000);
+      expect(parsed.items, isEmpty);
     });
   });
 }

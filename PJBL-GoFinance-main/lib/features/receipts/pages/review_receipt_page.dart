@@ -272,11 +272,15 @@ class _ReviewReceiptPageState extends State<ReviewReceiptPage> {
                       size: 18,
                     ),
                   ),
-                  Text(
-                    l10n.checkAiResults,
-                    style: AppTextStyles.pageTitle.copyWith(
-                      color: context.colors.deepGreen,
-                      fontSize: 17,
+                  Expanded(
+                    child: Text(
+                      l10n.checkAiResults,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.pageTitle.copyWith(
+                        color: context.colors.deepGreen,
+                        fontSize: 17,
+                      ),
                     ),
                   ),
                 ],
@@ -381,11 +385,13 @@ class _ReviewReceiptPageState extends State<ReviewReceiptPage> {
                         Icon(Icons.info_outline_rounded,
                             size: 14, color: context.colors.primaryText),
                         const SizedBox(width: 6),
-                        Text(
-                          l10n.tapPencilToEdit,
-                          style: AppTextStyles.footnote.copyWith(
-                            color: context.colors.mutedText,
-                            fontSize: 9,
+                        Expanded(
+                          child: Text(
+                            l10n.tapPencilToEdit,
+                            style: AppTextStyles.footnote.copyWith(
+                              color: context.colors.mutedText,
+                              fontSize: 9,
+                            ),
                           ),
                         ),
                       ],
@@ -527,12 +533,16 @@ class _ReviewStep extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 5),
-          Text(
-            label,
-            style: AppTextStyles.billMeta.copyWith(
-              color: foreground,
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyles.billMeta.copyWith(
+                color: foreground,
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],

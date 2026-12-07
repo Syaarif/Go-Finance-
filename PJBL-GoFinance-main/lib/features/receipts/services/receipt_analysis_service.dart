@@ -101,7 +101,7 @@ class ReceiptAnalysisService {
               parsed = parseGeminiJson(jsonEncode(decoded));
             }
             if (parsed != null) {
-              return _ensureItemsPresent(parsed, rawOcrText: rawOcrText);
+              return parsed;
             }
             proxyError = 'Format respon server tidak dikenali.';
           } on ReceiptAnalysisException {
@@ -140,8 +140,8 @@ class ReceiptAnalysisService {
           'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey',
         );
         final generationConfig = <String, dynamic>{
-          'temperature': 0.1,
-          'maxOutputTokens': 512,
+          'temperature': 0.0,
+          'maxOutputTokens': 256,
           'responseMimeType': 'application/json',
           if (model.startsWith('gemini-2.5'))
             'thinkingConfig': const {'thinkingBudget': 0},
@@ -262,8 +262,8 @@ class ReceiptAnalysisService {
     }
   }
 
-  /// Membangun prompt ringkas yang memprioritaskan pencarian tulisan TOTAL
-  /// dengan menyertakan petunjuk baris TOTAL hasil OCR lokal bila tersedia.
+  /// Membangun prompt ringkas yang memerintahkan AI untuk fokus memindai
+  /// TOTAL pembayaran Rupiah saja agar lebih cepat, jelas, dan akurat.
   static String buildReceiptPrompt({
     required String todayStr,
     String? rawOcrText,
@@ -272,21 +272,28 @@ class ReceiptAnalysisService {
         ? extractTotalFocusLines(rawOcrText)
         : const <String>[];
     final hintBlock = totalHints.isNotEmpty
-        ? '\nPetunjuk baris TOTAL dari OCR lokal (prioritaskan cek baris ini terlebih dahulu):\n${totalHints.join('\n')}\n'
+        ? '\nPetunjuk baris TOTAL dari OCR lokal (utamakan cek angka Rupiah di baris ini):\n${totalHints.join('\n')}\n'
         : '';
 
     return '''
-Kamu adalah pembaca struk Indonesia super cepat. PRIORITAS UTAMA: temukan tulisan TOTAL / GRAND TOTAL / TOTAL BAYAR / TOTAL BELANJA untuk nilai "amount" secepat mungkin, lalu isi merchant, tanggal, kategori, dan items.
+Kamu adalah asisten pembaca struk pembayaran Indonesia.
+TUGAS UTAMA: Scan dan baca nominal TOTAL PEMBAYARAN AKHIR (Rupiah) SAJA seakurat dan sejelas mungkin. TIDAK PERLU mengurai daftar barang/item satu per satu, biarkan "items": [].
+
 Kembalikan HANYA JSON valid:
-{"merchant":"Nama toko","amount":0,"date":"YYYY-MM-DD","category":"belanja|makananMinuman|tagihan|transportasi|lainnya","summary":"Ringkasan singkat","items":[{"name":"Nama item","qty":1,"price":15000,"category":"belanja|makananMinuman|tagihan|transportasi|lainnya"}]}
+{"merchant":"Nama toko","amount":0,"date":"YYYY-MM-DD","category":"belanja|makananMinuman|tagihan|transportasi|lainnya","summary":"Total belanja di Nama Toko","items":[]}
 $hintBlock
-Aturan singkat:
-- Titik "." di struk Indonesia adalah pemisah ribuan (15.000 = 15000, Rp 32.500,- = 32500).
-- "amount" WAJIB nominal TOTAL akhir pembayaran, BUKAN SUBTOTAL, BUKAN TUNAI/CASH, BUKAN KEMBALIAN, BUKAN TOTAL ITEM.
-- "date" format YYYY-MM-DD (ubah DD/MM/YYYY atau DD-MM-YY ke YYYY-MM-DD). Jika tidak ada, pakai "$todayStr".
-- "merchant" utamakan nama merek/toko (misal Indomaret, Alfamart, Kopi Kenangan) dibanding nama PT/alamat.
-- Pada item (misal "INDOMIE 2 3.100 6.200"), "qty"=2 dan "price"=6200 (total baris). Abaikan TUNAI/KEMBALI/DISKON/PPN/QRIS dari items.
-- Jika bukan struk/tidak terbaca: {"error":"Struk tidak terbaca. Pastikan foto fokus dan cukup terang."}
+Aturan WAJIB pembacaan RUPIAH (sangat penting, jangan sampai salah angka):
+- Di Indonesia, titik "." adalah PEMISAH RIBUAN, BUKAN desimal. Contoh:
+  * "Rp 15.000" -> 15000 (JANGAN tulis 15)
+  * "Rp 32.500,-" -> 32500 (JANGAN tulis 32.5)
+  * "Rp 1.250.000" -> 1250000
+  * "Rp 15.000,00" -> 15000 (koma ",00" adalah nol sen, abaikan)
+- "amount" HARUS berupa angka bulat integer Rupiah murni (tanpa "Rp", tanpa titik, tanpa koma).
+- Pilih nominal TOTAL AKHIR yang benar (GRAND TOTAL / TOTAL BAYAR / TOTAL BELANJA / NETTO / HARGA JUAL). JANGAN ambil uang TUNAI/CASH yang dibayar, JANGAN ambil KEMBALIAN, JANGAN ambil SUBTOTAL sebelum diskon, dan JANGAN ambil TOTAL ITEM/QTY.
+- "merchant": tulis nama merek/toko yang paling jelas (contoh: "Indomaret", "Alfamart", "Kopi Kenangan"). Jika foto hanya memotret bagian total sehingga nama toko terpotong, tulis "Transaksi Struk".
+- "date": format YYYY-MM-DD (konversi DD/MM/YYYY atau DD-MM-YY). Jika tidak terbaca, gunakan "$todayStr".
+- "items": wajib kosong [] (karena hanya scan total).
+- Jika gambar benar-benar bukan struk atau total tidak terbaca sama sekali: {"error":"Nominal total struk tidak terbaca. Pastikan bagian TOTAL foto fokus dan terang."}
 ''';
   }
 
@@ -403,7 +410,7 @@ Aturan singkat:
       throw ReceiptAnalysisException(errorMessage);
     }
 
-    final merchant = (json['merchant']?.toString() ?? '').trim();
+    final rawMerchant = (json['merchant']?.toString() ?? '').trim();
     final rawAmount = json['total_amount'] ?? json['amount'];
     double? amount;
     if (rawAmount is num) {
@@ -412,11 +419,13 @@ Aturan singkat:
       amount = _parseAmount(rawAmount.toString());
     }
 
-    if (merchant.isEmpty || amount == null || amount <= 0) {
+    if (amount == null || amount <= 0) {
       throw const ReceiptAnalysisException(
-        'Belum berhasil membaca nama toko atau nominal total dari struk. Coba foto ulang lebih jelas.',
+        'Belum berhasil membaca nominal total Rupiah dari struk. Pastikan bagian TOTAL terlihat jelas.',
       );
     }
+    final merchant =
+        rawMerchant.isNotEmpty ? rawMerchant : 'Transaksi Struk';
 
     final dateStr =
         (json['transaction_date'] ?? json['date'] ?? '').toString().trim();
@@ -971,8 +980,24 @@ Aturan singkat:
   static double? _parseAmount(String value) {
     final lower = value.toLowerCase();
     final multiplier = RegExp(r'(?:ribu|rb|\bk\b)').hasMatch(lower) ? 1000.0 : 1.0;
-    // Hapus akhiran khas Rupiah seperti ",-" atau ".-" sebelum normalisasi separator
-    final withoutTrailingDash = value.replaceAll(RegExp(r'[.,]-+\s*$'), '');
+    // Perbaiki salah baca OCR umum pada struk thermal (O -> 0 di sekitar angka, Rp l -> Rp 1)
+    final ocrFixed = value
+        .replaceAllMapped(
+          RegExp(r'(?<=rp\.?\s*)[li](?=\d)', caseSensitive: false),
+          (_) => '1',
+        )
+        .replaceAllMapped(
+          RegExp(r'(?<=\d)[oO](?=[\d.,]|$)', caseSensitive: false),
+          (_) => '0',
+        )
+        .replaceAllMapped(
+          RegExp(r'(?<=\d[.,])[oO]+', caseSensitive: false),
+          (m) => '0' * m.group(0)!.length,
+        );
+    // Hapus akhiran khas Rupiah seperti ",-", ".-", atau titik/koma menggantung
+    final withoutTrailingDash = ocrFixed
+        .replaceAll(RegExp(r'[.,]-+\s*$'), '')
+        .replaceAll(RegExp(r'[.,]+\s*$'), '');
     final cleaned = withoutTrailingDash.replaceAll(RegExp(r'[^\d.,-]'), '');
     if (cleaned.isEmpty || cleaned.startsWith('-')) return null;
 

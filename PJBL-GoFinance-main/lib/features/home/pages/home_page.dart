@@ -255,12 +255,16 @@ class _HomePageState extends State<HomePage>
                   children: [
                     Row(
                       children: [
-                        Text(
-                          l10n.greeting(_userName),
-                          style: AppTextStyles.pageTitle.copyWith(
-                            color: context.colors.textPrimary,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
+                        Flexible(
+                          child: Text(
+                            l10n.greeting(_userName),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyles.pageTitle.copyWith(
+                              color: context.colors.textPrimary,
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 6),

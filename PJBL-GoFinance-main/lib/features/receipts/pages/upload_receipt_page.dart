@@ -209,11 +209,15 @@ class _CameraCaptureZone extends StatelessWidget {
           key: const Key('btn_open_camera_scan'),
           onTap: isTakingPhoto ? null : onCapture,
           borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
-          child: SizedBox(
-            width: double.infinity,
-            height: 220,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: double.infinity,
+              minHeight: 220,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Container(
                   width: 64,
@@ -255,6 +259,7 @@ class _CameraCaptureZone extends StatelessWidget {
                   textAlign: TextAlign.center,
                 ),
               ],
+              ),
             ),
           ),
         ),

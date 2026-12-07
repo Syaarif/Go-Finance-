@@ -341,16 +341,82 @@ class _ReceiptResultDialogState extends State<ReceiptResultDialog> {
                 ],
               ),
               const SizedBox(height: 14),
+              Material(
+                color: colors.softSurface,
+                borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                child: InkWell(
+                  onTap: _editAmount,
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                        color: colors.primary.withValues(alpha: 0.35),
+                      ),
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                l10n.totalAmount,
+                                style: AppTextStyles.footnote.copyWith(
+                                  color: colors.mutedText,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  formattedAmount,
+                                  maxLines: 1,
+                                  style: AppTextStyles.pageTitle.copyWith(
+                                    color: colors.deepGreen,
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton(
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            _editAmount();
+                          },
+                          constraints: const BoxConstraints.tightFor(
+                            width: 32,
+                            height: 32,
+                          ),
+                          padding: EdgeInsets.zero,
+                          icon: Icon(
+                            Icons.edit_outlined,
+                            size: 18,
+                            color: colors.primaryText,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
               _PopupFieldRow(
                 label: l10n.merchantName,
                 value: _merchant,
                 onEdit: _editMerchant,
-              ),
-              const SizedBox(height: 8),
-              _PopupFieldRow(
-                label: l10n.totalAmount,
-                value: formattedAmount,
-                onEdit: _editAmount,
               ),
               const SizedBox(height: 8),
               _PopupFieldRow(
@@ -434,7 +500,10 @@ class _ReceiptResultDialogState extends State<ReceiptResultDialog> {
                               BorderRadius.circular(AppSpacing.radiusMd),
                         ),
                       ),
-                      child: const Text('Tidak'),
+                      child: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text('Tidak', maxLines: 1),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -454,10 +523,14 @@ class _ReceiptResultDialogState extends State<ReceiptResultDialog> {
                               BorderRadius.circular(AppSpacing.radiusMd),
                         ),
                       ),
-                      child: Text(
-                        'Tambah ke Pengeluaran',
-                        style: AppTextStyles.primaryButton.copyWith(
-                          fontSize: 12,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'Tambah ke Pengeluaran',
+                          maxLines: 1,
+                          style: AppTextStyles.primaryButton.copyWith(
+                            fontSize: 12,
+                          ),
                         ),
                       ),
                     ),
@@ -525,14 +598,19 @@ class _ItemBreakdownRow extends StatelessWidget {
             ],
           ),
         ),
-        if (item.price != null)
-          Text(
-            currencyFormat.format(item.price),
-            style: AppTextStyles.fieldLabel.copyWith(
-              color: colors.textPrimary,
-              fontSize: 11,
+        if (item.price != null) ...[
+          const SizedBox(width: 8),
+          Flexible(
+            flex: 0,
+            child: Text(
+              currencyFormat.format(item.price),
+              style: AppTextStyles.fieldLabel.copyWith(
+                color: colors.textPrimary,
+                fontSize: 11,
+              ),
             ),
           ),
+        ],
       ],
     );
   }
