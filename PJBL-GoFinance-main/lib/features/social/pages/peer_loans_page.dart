@@ -26,8 +26,9 @@ class _PeerLoansPageState extends State<PeerLoansPage>
   void initState() {
     super.initState();
     _tab = TabController(length: 2, vsync: this);
-    WidgetsBinding.instance.addPostFrameCallback(
-        (_) => context.read<PeerLoanProvider>().refresh());
+    WidgetsBinding.instance.addPostFrameCallback((_) => context
+        .read<PeerLoanProvider>()
+        .refresh(txProvider: context.read<TransactionProvider>()));
   }
 
   @override
@@ -72,7 +73,9 @@ class _PeerLoansPageState extends State<PeerLoansPage>
                 : IconButton(
                     icon: Icon(Icons.refresh_rounded,
                         color: context.colors.mutedText, size: 22),
-                    onPressed: provider.refresh,
+                    onPressed: () => provider.refresh(
+                      txProvider: context.read<TransactionProvider>(),
+                    ),
                   ),
           ),
         ],
@@ -518,9 +521,11 @@ class _CreatePeerLoanPageState extends State<CreatePeerLoanPage> {
     try {
       final code = await context.read<PeerLoanProvider>().createLoan(
         borrowerUserId: widget.friend.id,
+        borrowerName: widget.friend.name,
         amount: amount,
         agreedDays: days,
         note: _noteCtrl.text.trim(),
+        txProvider: context.read<TransactionProvider>(),
       );
       setState(() { _referralCode = code; _loading = false; });
     } catch (e) {

@@ -10,6 +10,8 @@ import 'package:go_finance/features/bills/providers/peer_loan_provider.dart';
 import 'package:go_finance/features/social/models/friend_models.dart';
 import 'package:go_finance/features/social/pages/friends_page.dart';
 import 'package:go_finance/features/social/providers/social_provider.dart';
+import 'package:go_finance/features/transactions/models/transaction_model.dart';
+import 'package:go_finance/features/transactions/providers/transaction_provider.dart';
 import 'package:go_finance/l10n/generated/app_localizations.dart';
 
 void main() {
@@ -156,5 +158,61 @@ void main() {
     expect(model.members.first.userId, '1');
     expect(model.members.first.name, 'Andi');
     expect(model.members.first.contributedAmount, 50000);
+  });
+
+  test('Pinjaman teman mengurangi saldo aktif lalu kembali & update status saat dilunasi', () async {
+    final txProvider = TransactionProvider();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    txProvider.topUpSaldo(500000);
+    expect(txProvider.saldoAktif, 500000);
+
+    // Simulasikan pinjaman keluar ke Budi Rp 150.000
+    txProvider.addTransaction(
+      TransactionModel(
+        id: 'peer_loan_lend_99',
+        title: 'Pinjaman ke Budi',
+        subtitle: 'belum dilunasi oleh Budi',
+        amount: 150000,
+        type: TransactionType.pengeluaran,
+        category: TransactionCategory.transfer,
+        date: DateTime(2026, 12, 8, 9, 0),
+        note: 'belum dilunasi oleh Budi',
+      ),
+    );
+    expect(txProvider.saldoAktif, 350000);
+    expect(txProvider.allTransactions.first.subtitle, 'belum dilunasi oleh Budi');
+
+    // Simulasikan Budi melunasi pada 10 Des 2026
+    final loanProvider = PeerLoanProvider();
+    loanProvider.setLoansForTest([
+      PeerLoan(
+        id: '99',
+        lenderId: 'me',
+        lenderName: 'Saya',
+        borrowerId: 'budi_1',
+        borrowerName: 'Budi',
+        amount: 150000,
+        note: '',
+        agreedDays: 7,
+        dueDate: DateTime(2026, 12, 15),
+        referralCode: 'GF-LN-ABC123',
+        status: PeerLoanStatus.paid,
+        createdAt: DateTime(2026, 12, 8),
+        paidAt: DateTime(2026, 12, 10, 14, 0),
+        isBorrower: false,
+      ),
+    ]);
+
+    await loanProvider.syncLoanTransactions(txProvider);
+    expect(txProvider.saldoAktif, 500000);
+
+    final lendTx = txProvider.allTransactions
+        .firstWhere((t) => t.id == 'peer_loan_lend_99');
+    expect(lendTx.subtitle, contains('sudah dilunasi oleh Budi'));
+    expect(lendTx.subtitle, contains('10 Des 2026'));
+
+    // Sinkronisasi ulang tidak boleh mengembalikan saldo dua kali
+    await loanProvider.syncLoanTransactions(txProvider);
+    expect(txProvider.saldoAktif, 500000);
   });
 }

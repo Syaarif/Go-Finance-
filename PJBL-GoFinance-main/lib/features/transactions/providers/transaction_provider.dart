@@ -342,6 +342,39 @@ class TransactionProvider extends ChangeNotifier {
     _pushTransactionToAws(tx);
   }
 
+  /// Memperbarui judul/status/catatan transaksi lokal berdasarkan ID (mis. status pelunasan pinjaman).
+  void updateTransactionDetails(
+    String id, {
+    String? title,
+    String? subtitle,
+    String? note,
+  }) {
+    final idx = _all.indexWhere((t) => t.id == id);
+    if (idx == -1) return;
+    final current = _all[idx];
+    final nextTitle = title ?? current.title;
+    final nextSubtitle = subtitle ?? current.subtitle;
+    final nextNote = note ?? current.note;
+    if (nextTitle == current.title &&
+        nextSubtitle == current.subtitle &&
+        nextNote == current.note) {
+      return;
+    }
+    _all[idx] = TransactionModel(
+      id: current.id,
+      title: nextTitle,
+      subtitle: nextSubtitle,
+      amount: current.amount,
+      type: current.type,
+      category: current.category,
+      date: current.date,
+      note: nextNote,
+      incomeFrequency: current.incomeFrequency,
+    );
+    _saveToStorage();
+    notifyListeners();
+  }
+
   /// Membatalkan/menghapus transaksi yang sudah terlanjur dicatat atau di-scan
   /// dan mengembalikan saldo aktif ke kondisi semula.
   bool undoTransaction(TransactionModel tx) {

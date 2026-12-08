@@ -11,6 +11,7 @@ import 'package:go_finance/core/widgets/profile_action.dart';
 import 'package:go_finance/core/widgets/rounded_square_icon.dart';
 import 'package:go_finance/features/analytics/pages/ai_analyst_page.dart';
 import 'package:go_finance/features/analytics/services/financial_ai_analyst_service.dart';
+import 'package:go_finance/features/bills/providers/peer_loan_provider.dart';
 import 'package:go_finance/features/home/pages/cashflow_detail_page.dart';
 import 'package:go_finance/features/home/widgets/professional_cashflow_chart.dart';
 import 'package:go_finance/features/transactions/models/transaction_model.dart';
@@ -41,6 +42,13 @@ class _HomePageState extends State<HomePage>
       duration: const Duration(milliseconds: 600),
     )..forward();
     _loadUserProfile();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      try {
+        final txProvider = context.read<TransactionProvider>();
+        context.read<PeerLoanProvider>().refresh(txProvider: txProvider);
+      } catch (_) {}
+    });
   }
 
   Future<void> _loadUserProfile() async {
@@ -900,6 +908,63 @@ class _HomeTransactionTile extends StatelessWidget {
     return InkWell(
       onTap: () {
         HapticFeedback.selectionClick();
+        showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: ctx.colors.surface,
+            title: Text(
+              tx.title,
+              style: AppTextStyles.sheetTitle
+                  .copyWith(color: ctx.colors.textPrimary),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$amountPrefix$formatted',
+                  style: AppTextStyles.pageTitle.copyWith(
+                    color: amountColor,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (tx.subtitle.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    tx.subtitle,
+                    style: AppTextStyles.fieldLabel.copyWith(
+                      color: ctx.colors.textPrimary,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Text(
+                  DateFormat('d MMM yyyy, HH:mm', locale).format(tx.date),
+                  style: AppTextStyles.footnote
+                      .copyWith(color: ctx.colors.mutedText, fontSize: 12),
+                ),
+                if (tx.note != null &&
+                    tx.note!.trim().isNotEmpty &&
+                    tx.note!.trim() != tx.subtitle.trim()) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    tx.note!.trim(),
+                    style: AppTextStyles.footnote
+                        .copyWith(color: ctx.colors.mutedText, fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Tutup'),
+              ),
+            ],
+          ),
+        );
       },
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -930,6 +995,22 @@ class _HomeTransactionTile extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
+                  if (tx.subtitle.isNotEmpty &&
+                      tx.id.startsWith('peer_loan_')) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      tx.subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.footnote.copyWith(
+                        color: tx.subtitle.startsWith('sudah dilunasi')
+                            ? context.colors.primaryText
+                            : context.colors.warning,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 2),
                   Text(
                     l10n.todayAt(DateFormat.jm(locale).format(tx.date)),
@@ -941,6 +1022,7 @@ class _HomeTransactionTile extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(width: 8),
             Text(
               '$amountPrefix$formatted',
               style: AppTextStyles.billAmount.copyWith(
