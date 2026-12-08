@@ -9,6 +9,7 @@ import 'package:go_finance/core/widgets/bottom_nav_bar.dart';
 import 'package:go_finance/core/widgets/icon_container.dart';
 import 'package:go_finance/core/widgets/profile_action.dart';
 import 'package:go_finance/core/widgets/rounded_square_icon.dart';
+import 'package:go_finance/features/social/providers/social_provider.dart';
 import 'package:go_finance/features/transactions/models/transaction_model.dart';
 import 'package:go_finance/features/transactions/providers/transaction_provider.dart';
 import 'package:go_finance/features/transactions/pages/add_transaction_page.dart';
@@ -751,6 +752,9 @@ class _TransactionTileState extends State<_TransactionTile>
         HapticFeedback.mediumImpact();
         final provider = context.read<TransactionProvider>();
         provider.undoTransaction(tx);
+        try {
+          context.read<SocialProvider>().revertContributionFromTransaction(tx);
+        } catch (_) {}
         ScaffoldMessenger.of(context)
           ..clearSnackBars()
           ..showSnackBar(
@@ -939,6 +943,13 @@ class _TransactionDetailSheet extends StatelessWidget {
                     HapticFeedback.mediumImpact();
                     final provider = context.read<TransactionProvider>();
                     final ok = provider.undoTransaction(tx);
+                    if (ok) {
+                      try {
+                        context
+                            .read<SocialProvider>()
+                            .revertContributionFromTransaction(tx);
+                      } catch (_) {}
+                    }
                     Navigator.pop(context);
                     if (ok) {
                       ScaffoldMessenger.of(context)

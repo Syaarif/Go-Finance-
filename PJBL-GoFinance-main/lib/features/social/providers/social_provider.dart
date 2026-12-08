@@ -196,10 +196,23 @@ class SocialProvider extends ChangeNotifier {
 
       try {
         final rawSavings = await AwsApiService.instance.getSharedSavings();
-        _sharedSavings = rawSavings
-            .map((e) => SharedSavingModel.fromJson(
-                Map<String, dynamic>.from(e as Map)))
-            .toList();
+        final prefs = await SharedPreferences.getInstance();
+        final revertedRaw = prefs.getString('gf_ss_reverted_v1');
+        final Map<String, double> revertedMap = {};
+        if (revertedRaw != null) {
+          final decoded = jsonDecode(revertedRaw) as Map;
+          decoded.forEach((k, v) {
+            final amt = double.tryParse(v.toString()) ?? 0.0;
+            if (amt > 0) revertedMap[k.toString()] = amt;
+          });
+        }
+        _sharedSavings = rawSavings.map((e) {
+          final model =
+              SharedSavingModel.fromJson(Map<String, dynamic>.from(e as Map));
+          final revertAmt = revertedMap[model.id] ?? 0.0;
+          if (revertAmt <= 0) return model;
+          return _applySavingReduction(model, revertAmt);
+        }).toList();
       } catch (_) {
         // Endpoint /shared-savings opsional jika belum di-deploy di Lambda
       }
@@ -449,6 +462,99 @@ class SocialProvider extends ChangeNotifier {
       );
     }
     await refresh();
+  }
+
+  SharedSavingModel _applySavingReduction(
+    SharedSavingModel saving,
+    double amount,
+  ) {
+    final nextCurrent =
+        (saving.currentAmount - amount).clamp(0.0, double.infinity).toDouble();
+    final updatedMembers = <SharedSavingMember>[];
+    bool reducedMember = false;
+    for (final m in saving.members) {
+      final isMe = !reducedMember &&
+          (m.userId == _myUserId || saving.members.length == 1);
+      if (isMe) {
+        reducedMember = true;
+        updatedMembers.add(
+          m.copyWith(
+            contributedAmount: (m.contributedAmount - amount)
+                .clamp(0.0, double.infinity)
+                .toDouble(),
+          ),
+        );
+      } else {
+        updatedMembers.add(m);
+      }
+    }
+    if (!reducedMember && updatedMembers.isNotEmpty) {
+      final first = updatedMembers.first;
+      updatedMembers[0] = first.copyWith(
+        contributedAmount: (first.contributedAmount - amount)
+            .clamp(0.0, double.infinity)
+            .toDouble(),
+      );
+    }
+    return saving.copyWith(
+      currentAmount: nextCurrent,
+      members: updatedMembers,
+    );
+  }
+
+  /// Jika user menghapus transaksi "Setoran Tabungan Bersama",
+  /// kurangi nominal tabungan bersama sesuai setoran yang dihapus.
+  Future<void> revertContributionFromTransaction(TransactionModel tx) async {
+    final isSharedSavingTx = tx.id.startsWith('ss_') ||
+        tx.subtitle == 'Setoran Tabungan Bersama';
+    if (!isSharedSavingTx || tx.amount <= 0) return;
+
+    final match = RegExp(r'^ss_(.+)_\d+$').firstMatch(tx.id);
+    String? savingId = match?.group(1);
+
+    int idx = savingId != null
+        ? _sharedSavings.indexWhere((s) => s.id == savingId)
+        : -1;
+    if (idx == -1) {
+      idx = _sharedSavings.indexWhere((s) => s.title == tx.title);
+      if (idx != -1) {
+        savingId = _sharedSavings[idx].id;
+      }
+    }
+
+    if (idx != -1) {
+      _sharedSavings[idx] =
+          _applySavingReduction(_sharedSavings[idx], tx.amount);
+      notifyListeners();
+    }
+
+    if (savingId != null && savingId.isNotEmpty) {
+      final synced = await AwsApiService.instance.withdrawSharedSaving(
+        savingId: savingId,
+        amount: tx.amount,
+        note: 'Pembatalan setoran (${tx.title})',
+      );
+      if (!synced) {
+        final prefs = await SharedPreferences.getInstance();
+        final revertedRaw = prefs.getString('gf_ss_reverted_v1');
+        final Map<String, double> revertedMap = {};
+        if (revertedRaw != null) {
+          final decoded = jsonDecode(revertedRaw) as Map;
+          decoded.forEach((k, v) {
+            final amt = double.tryParse(v.toString()) ?? 0.0;
+            if (amt > 0) revertedMap[k.toString()] = amt;
+          });
+        }
+        revertedMap[savingId] = (revertedMap[savingId] ?? 0.0) + tx.amount;
+        await prefs.setString('gf_ss_reverted_v1', jsonEncode(revertedMap));
+      }
+    }
+  }
+
+  @visibleForTesting
+  void setSharedSavingsForTest(List<SharedSavingModel> items) {
+    _sharedSavings = List<SharedSavingModel>.from(items);
+    notifyListeners();
   }
 
   Future<void> clearLocalSession() async {

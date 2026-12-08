@@ -18,6 +18,7 @@ class PeerLoanProvider extends ChangeNotifier {
   bool _isLoading = false;
   String? _error;
   String _myUserId = '';
+  String _myNumericUserId = '';
 
   List<PeerLoan> get loans => List.unmodifiable(_loans);
   List<PeerLoan> get activeLoans =>
@@ -67,10 +68,24 @@ class PeerLoanProvider extends ChangeNotifier {
     _error = null;
     notifyListeners();
     try {
+      try {
+        final profile = await AwsApiService.instance.getMyProfile();
+        final idVal = profile['user_id'] ?? profile['id'];
+        if (idVal != null) {
+          _myNumericUserId = idVal.toString();
+        }
+      } catch (_) {}
+
       final raw = await AwsApiService.instance.getPeerLoans();
       _loans = raw.map((e) {
         final m = Map<String, dynamic>.from(e as Map);
-        final isBorrower = m['borrower_user_id'].toString() == _myUserId;
+        final borrowerIdStr = m['borrower_user_id']?.toString() ?? '';
+        final borrowerSub = m['borrower_cognito_sub']?.toString() ?? '';
+        final isBorrower = m['is_borrower'] == true ||
+            borrowerIdStr == _myUserId ||
+            (_myNumericUserId.isNotEmpty &&
+                borrowerIdStr == _myNumericUserId) ||
+            (borrowerSub.isNotEmpty && borrowerSub == _myUserId);
         return PeerLoan(
           id: m['id'].toString(),
           lenderId: m['lender_user_id'].toString(),
@@ -250,7 +265,7 @@ class PeerLoanProvider extends ChangeNotifier {
         loanId: loanId,
         referralCode: referralCode,
       );
-      if (txProvider != null && targetLoan != null && targetLoan.isBorrower) {
+      if (txProvider != null && targetLoan != null) {
         txProvider.addTransaction(
           TransactionModel(
             id: 'loan_pay_${loanId}_${DateTime.now().millisecondsSinceEpoch}',
@@ -269,7 +284,7 @@ class PeerLoanProvider extends ChangeNotifier {
         title: 'Pinjaman Lunas!',
         body: 'Tagihan pinjaman #$loanId berhasil dilunasi.',
       );
-      await refresh();
+      await refresh(txProvider: txProvider);
       return true;
     } catch (e) {
       _error = e.toString();
@@ -287,6 +302,7 @@ class PeerLoanProvider extends ChangeNotifier {
   Future<void> clearLocalSession() async {
     _loans = [];
     _myUserId = '';
+    _myNumericUserId = '';
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_keyLoans);
     notifyListeners();

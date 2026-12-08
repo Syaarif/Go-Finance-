@@ -215,4 +215,51 @@ void main() {
     await loanProvider.syncLoanTransactions(txProvider);
     expect(txProvider.saldoAktif, 500000);
   });
+
+  test('Hapus setoran tabungan bersama mengembalikan saldo aktif dan mengurangi nominal tabungan bersama', () async {
+    final txProvider = TransactionProvider();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    txProvider.topUpSaldo(300000);
+
+    final socialProvider = SocialProvider();
+    socialProvider.setSharedSavingsForTest([
+      SharedSavingModel(
+        id: '7',
+        title: 'Liburan ke Bali',
+        targetAmount: 250000,
+        currentAmount: 100000,
+        targetDate: DateTime(2027, 1, 15),
+        members: const [
+          SharedSavingMember(
+            userId: '1',
+            name: 'Andi',
+            contributedAmount: 100000,
+          ),
+        ],
+      ),
+    ]);
+
+    // Catat transaksi setoran Rp 100.000
+    final depositTx = TransactionModel(
+      id: 'ss_7_1700000000000',
+      title: 'Liburan ke Bali',
+      subtitle: 'Setoran Tabungan Bersama',
+      amount: 100000,
+      type: TransactionType.pengeluaran,
+      category: TransactionCategory.lainnya,
+      date: DateTime(2026, 12, 8),
+      note: 'Setoran Tabungan Bersama',
+    );
+    txProvider.addTransaction(depositTx);
+    expect(txProvider.saldoAktif, 200000);
+
+    // Hapus transaksi setoran -> saldo kembali 300.000 dan tabungan bersama berkurang 100.000 -> 0
+    final ok = txProvider.undoTransaction(depositTx);
+    expect(ok, isTrue);
+    await socialProvider.revertContributionFromTransaction(depositTx);
+
+    expect(txProvider.saldoAktif, 300000);
+    expect(socialProvider.sharedSavings.first.currentAmount, 0);
+    expect(socialProvider.sharedSavings.first.members.first.contributedAmount, 0);
+  });
 }

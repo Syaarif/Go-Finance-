@@ -7,6 +7,7 @@ import 'package:go_finance/core/theme/app_spacing.dart';
 import 'package:go_finance/core/theme/app_text_styles.dart';
 import 'package:go_finance/core/widgets/rounded_square_icon.dart';
 import 'package:go_finance/features/analytics/pages/ai_analyst_page.dart';
+import 'package:go_finance/features/social/providers/social_provider.dart';
 import 'package:go_finance/features/transactions/models/transaction_model.dart';
 import 'package:go_finance/features/transactions/providers/transaction_provider.dart';
 
@@ -245,6 +246,13 @@ class _CashflowDetailPageState extends State<CashflowDetailPage> {
                       HapticFeedback.mediumImpact();
                       final provider = context.read<TransactionProvider>();
                       final ok = provider.undoTransaction(tx);
+                      if (ok) {
+                        try {
+                          context
+                              .read<SocialProvider>()
+                              .revertContributionFromTransaction(tx);
+                        } catch (_) {}
+                      }
                       Navigator.pop(context);
                       if (ok) {
                         ScaffoldMessenger.of(context)

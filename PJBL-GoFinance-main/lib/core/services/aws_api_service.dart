@@ -345,6 +345,26 @@ class AwsApiService {
     }
   }
 
+  Future<bool> withdrawSharedSaving({
+    required String savingId,
+    required double amount,
+    String? note,
+  }) async {
+    try {
+      final res = await http.post(
+        Uri.parse('${AwsConfig.apiBaseUrl}/shared-savings/$savingId/withdraw'),
+        headers: await _authHeaders(),
+        body: jsonEncode({
+          'amount': amount,
+          if (note != null) 'note': note,
+        }),
+      );
+      return res.statusCode == 200 || res.statusCode == 201;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<List<dynamic>> getPeerLoans() async {
     final res = await http.get(
       Uri.parse('${AwsConfig.apiBaseUrl}/loans'),
