@@ -233,20 +233,20 @@ class _AdminApprovalScreenState extends State<AdminApprovalScreen>
               child: Container(
                 color: const Color(0xFF257029),
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: Row(
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
                   children: [
                     _SummaryChip(
                       label: 'Menunggu',
                       count: _queue.length,
                       color: const Color(0xFFFFDD88),
                     ),
-                    const SizedBox(width: 10),
                     _SummaryChip(
                       label: 'Disetujui',
                       count: _approvedCount,
                       color: const Color(0xFF4ADE80),
                     ),
-                    const SizedBox(width: 10),
                     _SummaryChip(
                       label: 'Ditolak',
                       count: _rejectedCount,

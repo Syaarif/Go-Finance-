@@ -151,6 +151,21 @@ class TransactionModel {
 
   bool get isIncome => type == TransactionType.pemasukan;
 
+  /// ID pinjaman teman yang terkait jika transaksi ini berasal dari
+  /// pinjaman antar teman (dua pihak), selain itu `null`.
+  String? get linkedPeerLoanId {
+    for (final prefix in const ['peer_loan_lend_', 'peer_loan_repay_']) {
+      if (id.startsWith(prefix) && id.length > prefix.length) {
+        return id.substring(prefix.length);
+      }
+    }
+    return RegExp(r'^loan_pay_(.+)_\d+$').firstMatch(id)?.group(1);
+  }
+
+  /// Transaksi dua pihak berstatus APPROVED terkunci: tidak boleh dihapus
+  /// sepihak, wajib melalui alur "Ajukan Pembatalan".
+  bool get isLockedApproved => linkedPeerLoanId != null;
+
   /// Menentukan apakah pemasukan bersifat bulanan (misal gaji) atau harian (uang jajan).
   bool get isMonthlyIncome {
     if (!isIncome) return false;

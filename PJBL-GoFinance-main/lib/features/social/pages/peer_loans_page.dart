@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
+import 'package:go_finance/core/widgets/gf_components.dart';
+import 'package:go_finance/features/governance/pages/loan_dispute_page.dart';
+import 'package:go_finance/features/governance/pages/transaction_cancel_page.dart';
 import 'package:go_finance/core/theme/app_colors.dart';
 import 'package:go_finance/core/theme/app_spacing.dart';
 import 'package:go_finance/core/theme/app_text_styles.dart';
@@ -371,6 +374,7 @@ class PeerLoanCard extends StatelessWidget {
               ),
             ),
           ],
+          _LoanGovernanceFooter(loan: loan),
         ],
       ),
     );
@@ -810,6 +814,102 @@ class _ReferralSuccess extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+
+/// Aksi governance pada kartu pinjaman: lapor sengketa (peminjam) dan
+/// pembatalan transaksi dengan persetujuan dua pihak.
+class _LoanGovernanceFooter extends StatelessWidget {
+  final PeerLoan loan;
+  const _LoanGovernanceFooter({required this.loan});
+
+  @override
+  Widget build(BuildContext context) {
+    final children = <Widget>[];
+
+    if (loan.isDisputed) {
+      children.add(const GfInfoBanner(
+        tone: GfTone.info,
+        icon: Icons.manage_search_rounded,
+        text: 'Sedang Ditinjau Admin • laporan transfer kamu sedang diverifikasi.',
+      ));
+    } else if (loan.canReportTransfer) {
+      children.add(GfButton(
+        label: 'Lapor Admin: Sudah Transfer',
+        icon: Icons.report_gmailerrorred_rounded,
+        height: 38,
+        style: GfButtonStyle.outlined,
+        onPressed: () async {
+          final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(
+            builder: (_) => LoanDisputePage(loan: loan),
+          ));
+          if (ok == true && context.mounted) {
+            showGfSnack(context, 'Laporan terkirim. System Admin akan meninjau.');
+          }
+        },
+      ));
+    }
+
+    final cancelLabel = loan.awaitsMyCancellationConsent
+        ? 'Tinjau Permintaan Pembatalan'
+        : loan.hasActiveCancellation
+            ? 'Pembatalan Sedang Diproses'
+            : 'Ajukan Pembatalan';
+    if (children.isNotEmpty) children.add(const SizedBox(height: AppSpacing.sm));
+    children.add(Row(
+      children: [
+        Icon(Icons.lock_outline_rounded,
+            size: 13, color: context.colors.mutedText),
+        const SizedBox(width: 4),
+        Expanded(
+          child: Text(
+            'Transaksi terkunci, tidak dapat dihapus sepihak',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTextStyles.footnote
+                .copyWith(color: context.colors.mutedText, fontSize: 10.5),
+          ),
+        ),
+        TextButton(
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            minimumSize: const Size(0, 32),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          onPressed: loan.hasActiveCancellation &&
+                  !loan.awaitsMyCancellationConsent
+              ? null
+              : () => openLoanCancellation(context, loan),
+          child: Text(
+            cancelLabel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: loan.awaitsMyCancellationConsent
+                  ? context.colors.warningText
+                  : loan.hasActiveCancellation
+                      ? context.colors.mutedText
+                      : context.colors.negative,
+              fontWeight: FontWeight.w700,
+              fontSize: 11.5,
+            ),
+          ),
+        ),
+      ],
+    ));
+
+    return Container(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: context.colors.border)),
+      ),
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg, AppSpacing.sm, AppSpacing.sm, AppSpacing.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
     );
   }
 }

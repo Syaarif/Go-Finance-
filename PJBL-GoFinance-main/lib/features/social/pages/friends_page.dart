@@ -9,6 +9,8 @@ import 'package:go_finance/features/social/models/friend_models.dart';
 import 'package:go_finance/features/social/providers/social_provider.dart';
 import 'package:go_finance/features/social/pages/chat_page.dart';
 import 'package:go_finance/features/social/pages/shared_savings_page.dart';
+import 'package:go_finance/features/organization/pages/organization_list_page.dart';
+import 'package:go_finance/features/governance/pages/cs_report_list_page.dart';
 
 class FriendsPage extends StatefulWidget {
   const FriendsPage({super.key});
@@ -27,7 +29,7 @@ class _FriendsPageState extends State<FriendsPage>
   @override
   void initState() {
     super.initState();
-    _tab = TabController(length: 3, vsync: this);
+    _tab = TabController(length: 4, vsync: this);
     _tab.addListener(() {
       if (!_tab.indexIsChanging && mounted) {
         context.read<SocialProvider>().refresh();
@@ -100,6 +102,18 @@ class _FriendsPageState extends State<FriendsPage>
                       ),
                     ),
                   const SizedBox(width: AppSpacing.sm),
+                  IconButton(
+                    tooltip: 'Pusat Bantuan',
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                          builder: (_) => const CsReportListPage()),
+                    ),
+                    icon: Icon(
+                      Icons.support_agent_rounded,
+                      color: context.colors.primaryText,
+                      size: 22,
+                    ),
+                  ),
                   IconButton(
                     tooltip: 'Muat ulang',
                     onPressed: social.isLoading ? null : social.refresh,
@@ -220,6 +234,7 @@ class _FriendsPageState extends State<FriendsPage>
                     ),
                   ),
                   const Tab(text: 'Tabungan'),
+                  const Tab(text: 'Grup'),
                 ],
               ),
               Expanded(
@@ -232,6 +247,7 @@ class _FriendsPageState extends State<FriendsPage>
                       outgoing: social.pendingOutgoing,
                     ),
                     _SharedSavingsList(savings: social.sharedSavings),
+                    const OrganizationListView(),
                   ],
                 ),
               ),

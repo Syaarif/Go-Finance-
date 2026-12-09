@@ -378,6 +378,8 @@ class TransactionProvider extends ChangeNotifier {
   /// Membatalkan/menghapus transaksi yang sudah terlanjur dicatat atau di-scan
   /// dan mengembalikan saldo aktif ke kondisi semula.
   bool undoTransaction(TransactionModel tx) {
+    // Transaksi dua pihak (APPROVED) tidak boleh dihapus sepihak.
+    if (tx.isLockedApproved) return false;
     _cancelledIds.add(tx.id);
     _undoHistory.removeWhere((item) => item.id == tx.id);
 

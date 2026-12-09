@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:go_finance/features/admin/pages/admin_dashboard_page.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:go_finance/core/services/aws_api_service.dart';
 import 'package:go_finance/core/services/aws_auth_service.dart';
 import 'package:go_finance/screens/login_screen.dart';
 import 'package:go_finance/screens/admin/admin_user_list_screen.dart';
-import 'package:go_finance/screens/admin/admin_approval_screen.dart';
 import 'package:go_finance/screens/admin/admin_notification_screen.dart';
 import 'package:go_finance/widgets/staggered_fade_slide.dart';
 
@@ -347,7 +347,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
             children: [
               _buildDashboard(),
               const AdminUserListScreen(isEmbedded: true),
-              const AdminApprovalScreen(isEmbedded: true),
+              const AdminDashboardPage(isEmbedded: true),
               const AdminNotificationScreen(isEmbedded: true),
               _buildSettings(),
             ],
@@ -1056,8 +1056,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     const items = [
       (Icons.dashboard_rounded, Icons.dashboard_outlined, 'Dashboard'),
       (Icons.people_rounded, Icons.people_outline_rounded, 'Pengguna'),
-      (Icons.check_circle_rounded, Icons.check_circle_outline_rounded,
-          'Approval'),
+      (Icons.verified_user_rounded, Icons.verified_user_outlined,
+          'Governance'),
       (Icons.notifications_rounded, Icons.notifications_outlined, 'Notifikasi'),
       (Icons.settings_rounded, Icons.settings_outlined, 'Pengaturan'),
     ];

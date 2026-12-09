@@ -108,6 +108,14 @@ class PeerLoanProvider extends ChangeNotifier {
               ? DateTime.tryParse(m['paid_at'].toString())
               : null,
           isBorrower: isBorrower,
+          disputeStatus: PeerLoan.parseDisputeStatus(m),
+          disputeProofUrl: m['dispute_proof_url']?.toString(),
+          cancellationId: PeerLoan.parseCancellationId(m),
+          cancellationStatus: m['cancellation_status']?.toString(),
+          cancellationRequestedByMe: _isMine(
+            m['cancellation_requested_by'] ?? m['cancel_requested_by'],
+            explicitFlag: m['cancellation_requested_by_me'],
+          ),
         );
       }).toList();
 
@@ -136,6 +144,27 @@ class PeerLoanProvider extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
     }
+  }
+
+  bool _isMine(dynamic userId, {dynamic explicitFlag}) {
+    if (explicitFlag is bool) return explicitFlag;
+    if (explicitFlag != null) {
+      final f = explicitFlag.toString().toLowerCase();
+      if (f == '1' || f == 'true') return true;
+      if (f == '0' || f == 'false') return false;
+    }
+    final id = userId?.toString() ?? '';
+    if (id.isEmpty) return false;
+    return id == _myUserId ||
+        (_myNumericUserId.isNotEmpty && id == _myNumericUserId);
+  }
+
+  /// Tandai pinjaman sedang disengketakan secara lokal setelah laporan terkirim.
+  void markDisputed(String loanId) {
+    final idx = _loans.indexWhere((l) => l.id == loanId);
+    if (idx == -1) return;
+    _loans[idx] = _loans[idx].copyWith(disputeStatus: 'disputed');
+    notifyListeners();
   }
 
   /// Sinkronkan status pinjaman ke Recent Transactions & saldo aktif pemberi pinjaman:

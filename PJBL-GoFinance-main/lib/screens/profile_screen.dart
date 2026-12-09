@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:go_finance/features/governance/providers/governance_provider.dart';
+import 'package:go_finance/features/organization/providers/organization_provider.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -602,6 +604,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               final txProvider = context.read<TransactionProvider>();
               final billProvider = context.read<BillProvider>();
               final savingsProvider = context.read<SavingsProvider>();
+              final orgProvider = context.read<OrganizationProvider>();
+              final govProvider = context.read<GovernanceProvider>();
 
               Navigator.pop(ctx);
 
@@ -609,6 +613,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               await txProvider.clearLocalSession();
               await billProvider.clearLocalSession();
               await savingsProvider.clearLocalSession();
+              orgProvider.clearLocalSession();
+              govProvider.clearLocalSession();
 
               final prefs = await SharedPreferences.getInstance();
               await prefs.remove(_keyUserName);

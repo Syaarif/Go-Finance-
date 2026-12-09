@@ -21,6 +21,17 @@ class PeerLoan {
   /// `false` jika pengguna saat ini adalah pemberi pinjaman (meminjamkan uang).
   final bool isBorrower;
 
+  /// Status sengketa: `none`, `disputed` (sedang ditinjau admin), `resolved`.
+  final String disputeStatus;
+  final String? disputeProofUrl;
+
+  /// Pembatalan transaksi yang sedang berjalan (jika ada).
+  final int? cancellationId;
+  final String? cancellationStatus;
+
+  /// `true` jika pembatalan diajukan oleh user saat ini (pihak A).
+  final bool cancellationRequestedByMe;
+
   const PeerLoan({
     required this.id,
     required this.lenderId,
@@ -36,7 +47,46 @@ class PeerLoan {
     required this.createdAt,
     this.paidAt,
     required this.isBorrower,
+    this.disputeStatus = 'none',
+    this.disputeProofUrl,
+    this.cancellationId,
+    this.cancellationStatus,
+    this.cancellationRequestedByMe = false,
   });
+
+  bool get isDisputed => disputeStatus == 'disputed';
+
+  /// Peminjam boleh melapor admin bila belum lunas & belum ada sengketa.
+  bool get canReportTransfer =>
+      isBorrower && !isPaid && (disputeStatus.isEmpty || disputeStatus == 'none');
+
+  /// Ada permintaan pembatalan dari pihak lain yang menunggu persetujuan saya.
+  bool get awaitsMyCancellationConsent =>
+      cancellationId != null &&
+      cancellationId! > 0 &&
+      !cancellationRequestedByMe &&
+      const {'pending', 'pending_consent', 'awaiting_consent'}
+          .contains((cancellationStatus ?? '').toLowerCase());
+
+  bool get hasActiveCancellation =>
+      cancellationId != null &&
+      cancellationId! > 0 &&
+      !const {'approved', 'rejected', 'cancelled_by_admin', 'completed'}
+          .contains((cancellationStatus ?? '').toLowerCase());
+
+  /// Parsing respons API `/loans` (snake_case) beserta field sengketa/pembatalan.
+  static String parseDisputeStatus(Map<String, dynamic> m) {
+    final raw = (m['dispute_status'] ?? m['disputeStatus'] ?? 'none')
+        .toString()
+        .trim()
+        .toLowerCase();
+    return raw.isEmpty || raw == 'null' ? 'none' : raw;
+  }
+
+  static int? parseCancellationId(Map<String, dynamic> m) {
+    final raw = m['cancellation_id'] ?? m['cancellationId'];
+    return raw == null ? null : int.tryParse(raw.toString());
+  }
 
   bool get isPaid => status == PeerLoanStatus.paid;
 
@@ -59,6 +109,7 @@ class PeerLoan {
   PeerLoan copyWith({
     PeerLoanStatus? status,
     DateTime? paidAt,
+    String? disputeStatus,
   }) {
     return PeerLoan(
       id: id,
@@ -75,6 +126,11 @@ class PeerLoan {
       createdAt: createdAt,
       paidAt: paidAt ?? this.paidAt,
       isBorrower: isBorrower,
+      disputeStatus: disputeStatus ?? this.disputeStatus,
+      disputeProofUrl: disputeProofUrl,
+      cancellationId: cancellationId,
+      cancellationStatus: cancellationStatus,
+      cancellationRequestedByMe: cancellationRequestedByMe,
     );
   }
 
@@ -93,6 +149,11 @@ class PeerLoan {
         'createdAt': createdAt.toIso8601String(),
         'paidAt': paidAt?.toIso8601String(),
         'isBorrower': isBorrower,
+        'disputeStatus': disputeStatus,
+        if (disputeProofUrl != null) 'disputeProofUrl': disputeProofUrl,
+        if (cancellationId != null) 'cancellationId': cancellationId,
+        if (cancellationStatus != null) 'cancellationStatus': cancellationStatus,
+        'cancellationRequestedByMe': cancellationRequestedByMe,
       };
 
   factory PeerLoan.fromJson(Map<String, dynamic> json) {
@@ -116,6 +177,14 @@ class PeerLoan {
           ? DateTime.tryParse(json['paidAt'].toString())
           : null,
       isBorrower: json['isBorrower'] == true,
+      disputeStatus: parseDisputeStatus(json),
+      disputeProofUrl:
+          (json['disputeProofUrl'] ?? json['dispute_proof_url'])?.toString(),
+      cancellationId: parseCancellationId(json),
+      cancellationStatus:
+          (json['cancellationStatus'] ?? json['cancellation_status'])
+              ?.toString(),
+      cancellationRequestedByMe: json['cancellationRequestedByMe'] == true,
     );
   }
 }

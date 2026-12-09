@@ -12,7 +12,9 @@ import 'package:go_finance/core/widgets/rounded_square_icon.dart';
 import 'package:go_finance/features/analytics/pages/ai_analyst_page.dart';
 import 'package:go_finance/features/analytics/services/financial_ai_analyst_service.dart';
 import 'package:go_finance/features/bills/providers/peer_loan_provider.dart';
+import 'package:go_finance/features/governance/pages/cs_report_list_page.dart';
 import 'package:go_finance/features/home/pages/cashflow_detail_page.dart';
+import 'package:go_finance/features/organization/pages/organization_list_page.dart';
 import 'package:go_finance/features/home/widgets/professional_cashflow_chart.dart';
 import 'package:go_finance/features/transactions/models/transaction_model.dart';
 import 'package:go_finance/features/transactions/pages/add_transaction_page.dart';
@@ -131,6 +133,20 @@ class _HomePageState extends State<HomePage>
           initialPeriodDays: periodDays,
         ),
       ),
+    );
+  }
+
+  void _openOrganizations() {
+    HapticFeedback.lightImpact();
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const OrganizationListPage()),
+    );
+  }
+
+  void _openHelpCenter() {
+    HapticFeedback.lightImpact();
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const CsReportListPage()),
     );
   }
 
@@ -353,6 +369,31 @@ class _HomePageState extends State<HomePage>
                         icon: Icons.receipt_long_rounded,
                         label: l10n.payBill,
                         onTap: _openBillsPage,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.pageHorizontal,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _QuickActionButton(
+                        icon: Icons.groups_2_rounded,
+                        label: 'Grup Organisasi',
+                        onTap: _openOrganizations,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: _QuickActionButton(
+                        icon: Icons.support_agent_rounded,
+                        label: 'Pusat Bantuan',
+                        onTap: _openHelpCenter,
                       ),
                     ),
                   ],
@@ -872,12 +913,16 @@ class _QuickActionButtonState extends State<_QuickActionButton>
                 borderRadius: AppSpacing.radiusXs,
               ),
               const SizedBox(width: AppSpacing.sm),
-              Text(
-                widget.label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: context.colors.textPrimary,
+              Flexible(
+                child: Text(
+                  widget.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: context.colors.textPrimary,
+                  ),
                 ),
               ),
             ],

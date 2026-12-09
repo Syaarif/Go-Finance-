@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'aws_auth_service.dart';
 
@@ -8,6 +9,10 @@ typedef JsonMap = Map<String, dynamic>;
 class AwsApiService {
   AwsApiService._();
   static final AwsApiService instance = AwsApiService._();
+
+  /// Konstruktor khusus pengujian agar provider dapat memakai API palsu.
+  @visibleForTesting
+  AwsApiService.forTesting();
 
   Future<StringHeaders> _authHeaders() async {
     final token = await AwsAuthService.instance.getToken();
@@ -438,4 +443,407 @@ class AwsApiService {
     }
     throw Exception('Proxy Gemini gagal (${res.statusCode}): ${res.body}');
   }
+
+  // ==================== HELPER REQUEST GENERIK ====================
+
+  Uri _uri(String path) => Uri.parse('${AwsConfig.apiBaseUrl}$path');
+
+  String _extractError(http.Response res) {
+    try {
+      final decoded = jsonDecode(res.body);
+      if (decoded is Map) {
+        final msg = decoded['message'] ?? decoded['error'] ?? decoded['detail'];
+        if (msg != null && msg.toString().trim().isNotEmpty) {
+          return msg.toString();
+        }
+      }
+    } catch (_) {}
+    return res.body.isEmpty ? 'HTTP ${res.statusCode}' : res.body;
+  }
+
+  JsonMap _decodeMap(http.Response res) {
+    if (res.body.trim().isEmpty) return <String, dynamic>{};
+    final decoded = jsonDecode(res.body);
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    return <String, dynamic>{'data': decoded};
+  }
+
+  Future<JsonMap> _request(
+    String method,
+    String path, {
+    Object? body,
+    required String errorLabel,
+  }) async {
+    final headers = await _authHeaders();
+    final uri = _uri(path);
+    final encoded = body == null ? null : jsonEncode(body);
+    late http.Response res;
+    switch (method) {
+      case 'GET':
+        res = await http
+            .get(uri, headers: headers)
+            .timeout(const Duration(seconds: 15));
+        break;
+      case 'PUT':
+        res = await http
+            .put(uri, headers: headers, body: encoded)
+            .timeout(const Duration(seconds: 15));
+        break;
+      default:
+        res = await http
+            .post(uri, headers: headers, body: encoded)
+            .timeout(const Duration(seconds: 15));
+    }
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      return _decodeMap(res);
+    }
+    throw Exception('$errorLabel (${res.statusCode}): ${_extractError(res)}');
+  }
+
+  List<dynamic> _dataList(JsonMap map) {
+    final data = map['data'];
+    if (data is List) return List<dynamic>.from(data);
+    return const [];
+  }
+
+  // ==================== UPLOAD MEDIA S3 ====================
+
+  /// Meminta presigned URL S3. Folder: expenses|orgs|disputes|cancellations|cs.
+  Future<JsonMap> getPresignedUploadUrl({
+    required String folder,
+    String contentType = 'image/jpeg',
+  }) {
+    return _request(
+      'POST',
+      '/uploads/presigned-url',
+      body: {'folder': folder, 'content_type': contentType},
+      errorLabel: 'Gagal menyiapkan upload',
+    );
+  }
+
+  /// Upload bytes gambar ke S3 lalu kembalikan `s3_key` untuk endpoint bisnis.
+  Future<String> uploadProofImage({
+    required Uint8List bytes,
+    required String folder,
+    String contentType = 'image/jpeg',
+  }) async {
+    final presigned =
+        await getPresignedUploadUrl(folder: folder, contentType: contentType);
+    final uploadUrl = presigned['upload_url']?.toString() ?? '';
+    final s3Key = presigned['s3_key']?.toString() ?? '';
+    if (uploadUrl.isEmpty || s3Key.isEmpty) {
+      throw Exception('Presigned URL tidak valid dari server.');
+    }
+    final res = await http
+        .put(
+          Uri.parse(uploadUrl),
+          headers: {'Content-Type': contentType},
+          body: bytes,
+        )
+        .timeout(const Duration(seconds: 60));
+    if (res.statusCode != 200 && res.statusCode != 204) {
+      throw Exception('Upload bukti ke S3 gagal (${res.statusCode}).');
+    }
+    return s3Key;
+  }
+
+  // ==================== ORGANISASI, KAS & PENGELUARAN ====================
+
+  Future<List<dynamic>> getOrganizations() async => _dataList(await _request(
+      'GET', '/organizations',
+      errorLabel: 'Gagal memuat grup organisasi'));
+
+  Future<JsonMap> createOrganization({
+    required String name,
+    required String orgType,
+    required String description,
+    String? proofS3Key,
+  }) {
+    return _request(
+      'POST',
+      '/organizations',
+      body: {
+        'name': name,
+        'org_type': orgType,
+        'description': description,
+        if (proofS3Key != null && proofS3Key.isNotEmpty)
+          'proof_s3_key': proofS3Key,
+      },
+      errorLabel: 'Gagal mengajukan grup organisasi',
+    );
+  }
+
+  Future<JsonMap> getOrganizationDetail(String orgId) => _request(
+      'GET', '/organizations/${Uri.encodeComponent(orgId)}',
+      errorLabel: 'Gagal memuat detail organisasi');
+
+  Future<JsonMap> addOrganizationMember({
+    required String orgId,
+    required String userId,
+  }) =>
+      _request('POST', '/organizations/${Uri.encodeComponent(orgId)}/members',
+          body: {'user_id': userId}, errorLabel: 'Gagal menambah anggota');
+
+  Future<JsonMap> depositTreasury({
+    required String orgId,
+    required double amount,
+    String note = '',
+  }) =>
+      _request(
+        'POST',
+        '/organizations/${Uri.encodeComponent(orgId)}/treasury/deposit',
+        body: {'amount': amount, 'note': note},
+        errorLabel: 'Gagal mengisi saldo kas',
+      );
+
+  Future<List<dynamic>> getOrganizationExpenses(String orgId) async =>
+      _dataList(await _request(
+          'GET', '/organizations/${Uri.encodeComponent(orgId)}/expenses',
+          errorLabel: 'Gagal memuat pengeluaran'));
+
+  Future<JsonMap> requestOrganizationExpense({
+    required String orgId,
+    required double amount,
+    required String category,
+    required String description,
+    required String proofS3Key,
+  }) =>
+      _request(
+        'POST',
+        '/organizations/${Uri.encodeComponent(orgId)}/expenses/request',
+        body: {
+          'amount': amount,
+          'category': category,
+          'description': description,
+          'proof_s3_key': proofS3Key,
+        },
+        errorLabel: 'Gagal mengajukan pengeluaran',
+      );
+
+  Future<JsonMap> respondOrganizationExpense({
+    required String orgId,
+    required String expenseId,
+    required String action,
+    String reviewNote = '',
+  }) =>
+      _request(
+        'POST',
+        '/organizations/${Uri.encodeComponent(orgId)}/expenses/${Uri.encodeComponent(expenseId)}/respond',
+        body: {'action': action, 'review_note': reviewNote},
+        errorLabel: 'Gagal memproses pengeluaran',
+      );
+
+  Future<JsonMap> requestExpenseUndo({
+    required String orgId,
+    required String expenseId,
+    required String undoReason,
+  }) =>
+      _request(
+        'POST',
+        '/organizations/${Uri.encodeComponent(orgId)}/expenses/${Uri.encodeComponent(expenseId)}/undo-request',
+        body: {'undo_reason': undoReason},
+        errorLabel: 'Gagal mengajukan undo',
+      );
+
+  Future<JsonMap> respondExpenseUndo({
+    required String orgId,
+    required String expenseId,
+    required String action,
+  }) =>
+      _request(
+        'POST',
+        '/organizations/${Uri.encodeComponent(orgId)}/expenses/${Uri.encodeComponent(expenseId)}/undo-respond',
+        body: {'action': action},
+        errorLabel: 'Gagal memproses undo',
+      );
+
+  // ==================== RAB KEGIATAN ====================
+
+  Future<List<dynamic>> getRabs(String orgId) async => _dataList(await _request(
+      'GET', '/organizations/${Uri.encodeComponent(orgId)}/rabs',
+      errorLabel: 'Gagal memuat RAB'));
+
+  Future<JsonMap> createRab({
+    required String orgId,
+    required String eventName,
+    required String eventDate,
+    String description = '',
+  }) =>
+      _request(
+        'POST',
+        '/organizations/${Uri.encodeComponent(orgId)}/rabs',
+        body: {
+          'event_name': eventName,
+          'event_date': eventDate,
+          'description': description,
+        },
+        errorLabel: 'Gagal membuat RAB',
+      );
+
+  Future<JsonMap> getRabDetail({
+    required String orgId,
+    required String rabId,
+  }) =>
+      _request(
+        'GET',
+        '/organizations/${Uri.encodeComponent(orgId)}/rabs/${Uri.encodeComponent(rabId)}',
+        errorLabel: 'Gagal memuat detail RAB',
+      );
+
+  Future<JsonMap> requestRabEdit({
+    required String orgId,
+    required String rabId,
+    required String reason,
+  }) =>
+      _request(
+        'POST',
+        '/organizations/${Uri.encodeComponent(orgId)}/rabs/${Uri.encodeComponent(rabId)}/edit-request',
+        body: {'reason': reason},
+        errorLabel: 'Gagal meminta izin edit',
+      );
+
+  Future<JsonMap> respondRabEdit({
+    required String orgId,
+    required String rabId,
+    required int requestId,
+    required String action,
+  }) =>
+      _request(
+        'POST',
+        '/organizations/${Uri.encodeComponent(orgId)}/rabs/${Uri.encodeComponent(rabId)}/edit-respond',
+        body: {'request_id': requestId, 'action': action},
+        errorLabel: 'Gagal memproses izin edit',
+      );
+
+  Future<JsonMap> saveRabItems({
+    required String orgId,
+    required String rabId,
+    required String status,
+    required List<Map<String, dynamic>> items,
+  }) =>
+      _request(
+        'PUT',
+        '/organizations/${Uri.encodeComponent(orgId)}/rabs/${Uri.encodeComponent(rabId)}/items',
+        body: {'status': status, 'items': items},
+        errorLabel: 'Gagal menyimpan RAB',
+      );
+
+  // ==================== CS, SENGKETA & PEMBATALAN ====================
+
+  Future<List<dynamic>> getCsTickets() async => _dataList(
+      await _request('GET', '/cs-tickets', errorLabel: 'Gagal memuat laporan'));
+
+  Future<JsonMap> createCsTicket({
+    required String category,
+    required String subject,
+    required String description,
+    String? proofS3Key,
+  }) =>
+      _request(
+        'POST',
+        '/cs-tickets',
+        body: {
+          'category': category,
+          'subject': subject,
+          'description': description,
+          if (proofS3Key != null && proofS3Key.isNotEmpty)
+            'proof_s3_key': proofS3Key,
+        },
+        errorLabel: 'Gagal membuat laporan',
+      );
+
+  Future<JsonMap> getCsTicketDetail(String ticketId) => _request(
+      'GET', '/cs-tickets/${Uri.encodeComponent(ticketId)}',
+      errorLabel: 'Gagal memuat detail laporan');
+
+  Future<JsonMap> replyCsTicket({
+    required String ticketId,
+    required String message,
+  }) =>
+      _request('POST', '/cs-tickets/${Uri.encodeComponent(ticketId)}/reply',
+          body: {'message': message}, errorLabel: 'Gagal mengirim balasan');
+
+  Future<JsonMap> disputePeerLoan({
+    required String loanId,
+    required String disputeReason,
+    required String disputeProofS3Key,
+  }) =>
+      _request(
+        'POST',
+        '/loans/${Uri.encodeComponent(loanId)}/dispute',
+        body: {
+          'dispute_reason': disputeReason,
+          'dispute_proof_s3_key': disputeProofS3Key,
+        },
+        errorLabel: 'Gagal melaporkan sengketa',
+      );
+
+  Future<JsonMap> requestTransactionCancellation({
+    required String txId,
+    required String txSource,
+    required String reason,
+    required String proofS3Key,
+  }) =>
+      _request(
+        'POST',
+        '/transactions/${Uri.encodeComponent(txId)}/cancel-request',
+        body: {
+          'tx_source': txSource,
+          'reason': reason,
+          'proof_s3_key': proofS3Key,
+        },
+        errorLabel: 'Gagal mengajukan pembatalan',
+      );
+
+  Future<JsonMap> consentTransactionCancellation({
+    required String txId,
+    required int cancellationId,
+    required String action,
+  }) =>
+      _request(
+        'POST',
+        '/transactions/${Uri.encodeComponent(txId)}/cancel-consent',
+        body: {'cancellation_id': cancellationId, 'action': action},
+        errorLabel: 'Gagal memproses persetujuan pembatalan',
+      );
+
+  // ==================== GLOBAL ADMIN GOVERNANCE ====================
+
+  Future<JsonMap> getGovernanceOverview() => _request(
+      'GET', '/admin/governance/overview',
+      errorLabel: 'Gagal memuat antrean governance');
+
+  Future<JsonMap> adminReviewOrganization({
+    required String orgId,
+    required String action,
+    String reason = '',
+  }) =>
+      _request(
+        'POST',
+        '/admin/organizations/${Uri.encodeComponent(orgId)}/approve',
+        body: {'action': action, 'reason': reason},
+        errorLabel: 'Gagal memproses grup',
+      );
+
+  Future<JsonMap> adminForceCompleteLoan(String loanId) => _request(
+      'POST', '/admin/loans/${Uri.encodeComponent(loanId)}/force-complete',
+      body: const <String, dynamic>{},
+      errorLabel: 'Gagal menyelesaikan sengketa');
+
+  Future<JsonMap> adminConfirmCancellation({
+    required String cancelId,
+    required String action,
+    String adminNote = '',
+  }) =>
+      _request(
+        'POST',
+        '/admin/transactions/${Uri.encodeComponent(cancelId)}/confirm-cancel',
+        body: {'action': action, 'admin_note': adminNote},
+        errorLabel: 'Gagal memproses pembatalan',
+      );
+
+  Future<JsonMap> adminResolveCsTicket(String ticketId) => _request(
+      'POST', '/admin/cs-tickets/${Uri.encodeComponent(ticketId)}/resolve',
+      body: const <String, dynamic>{},
+      errorLabel: 'Gagal menandai laporan selesai');
 }

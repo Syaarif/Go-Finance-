@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:go_finance/features/governance/pages/transaction_cancel_page.dart';
 import 'package:go_finance/core/theme/app_colors.dart';
 import 'package:go_finance/core/theme/app_spacing.dart';
 import 'package:go_finance/core/theme/app_text_styles.dart';
@@ -720,7 +721,9 @@ class _TransactionTileState extends State<_TransactionTile>
 
     return Dismissible(
       key: ValueKey('tx_${tx.id}'),
-      direction: DismissDirection.endToStart,
+      direction: tx.isLockedApproved
+          ? DismissDirection.none
+          : DismissDirection.endToStart,
       background: Container(
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
@@ -935,10 +938,41 @@ class _TransactionDetailSheet extends StatelessWidget {
           if (tx.note != null && tx.note!.isNotEmpty)
             _DetailRow(label: l10n.optionalNote, value: tx.note!),
           const SizedBox(height: AppSpacing.xl),
+          if (tx.isLockedApproved) ...[
+            const LockedApprovedBadge(),
+            const SizedBox(height: AppSpacing.md),
+          ],
           Row(
             children: [
               Expanded(
-                child: OutlinedButton.icon(
+                child: tx.isLockedApproved
+                    ? OutlinedButton.icon(
+                        onPressed: () {
+                          final navContext = Navigator.of(context).context;
+                          Navigator.pop(context);
+                          openTransactionCancellation(navContext, tx);
+                        },
+                        icon: Icon(Icons.gavel_rounded,
+                            size: 18, color: context.colors.negative),
+                        label: Text(
+                          'Ajukan Pembatalan',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: context.colors.negative,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          side: BorderSide(color: context.colors.negative),
+                          shape: RoundedRectangleBorder(
+                            borderRadius:
+                                BorderRadius.circular(AppSpacing.radiusCard),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
+                      )
+                    : OutlinedButton.icon(
                   onPressed: () {
                     HapticFeedback.mediumImpact();
                     final provider = context.read<TransactionProvider>();
