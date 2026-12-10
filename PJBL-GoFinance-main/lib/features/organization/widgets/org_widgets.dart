@@ -114,17 +114,45 @@ class OrganizationCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: AppSpacing.sm),
-          Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              color: context.colors.canvas,
-              shape: BoxShape.circle,
-              border: Border.all(color: context.colors.border),
+          if (o.unreadChatCount > 0)
+            Tooltip(
+              message: '${o.unreadChatCount} pesan chat baru',
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: context.colors.negative,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.forum_rounded,
+                        size: 11, color: Colors.white),
+                    const SizedBox(width: 3),
+                    Text(
+                      o.unreadChatCount > 99 ? '99+' : '${o.unreadChatCount}',
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: context.colors.canvas,
+                shape: BoxShape.circle,
+                border: Border.all(color: context.colors.border),
+              ),
+              child: Icon(Icons.chevron_right_rounded,
+                  color: context.colors.mutedText, size: 18),
             ),
-            child: Icon(Icons.chevron_right_rounded,
-                color: context.colors.mutedText, size: 18),
-          ),
         ],
       ),
     );

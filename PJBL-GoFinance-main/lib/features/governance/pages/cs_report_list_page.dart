@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:go_finance/core/theme/app_colors.dart';
 import 'package:go_finance/core/theme/app_spacing.dart';
 import 'package:go_finance/core/theme/app_text_styles.dart';
+import 'package:go_finance/core/widgets/bottom_nav_bar.dart';
 import 'package:go_finance/core/widgets/gf_components.dart';
 import 'package:go_finance/features/governance/models/governance_models.dart';
 import 'package:go_finance/features/governance/pages/create_cs_ticket_page.dart';
@@ -26,7 +27,10 @@ IconData csCategoryIcon(String category) => switch (category) {
 
 /// Pusat Bantuan & daftar laporan user (desain B01).
 class CsReportListPage extends StatefulWidget {
-  const CsReportListPage({super.key});
+  /// `true` saat dibuka dari tab "Bantuan" di bottom navigation utama.
+  final bool asMainTab;
+
+  const CsReportListPage({super.key, this.asMainTab = false});
 
   @override
   State<CsReportListPage> createState() => _CsReportListPageState();
@@ -73,7 +77,8 @@ class _CsReportListPageState extends State<CsReportListPage> {
 
     return Scaffold(
       backgroundColor: context.colors.canvas,
-      appBar: gfAppBar(context, title: 'Pusat Bantuan'),
+      appBar: gfAppBar(context,
+          title: 'Pusat Bantuan', showBack: !widget.asMainTab),
       body: SafeArea(
         top: false,
         child: RefreshIndicator(
@@ -188,13 +193,26 @@ class _CsReportListPageState extends State<CsReportListPage> {
           ),
         ),
       ),
-      bottomNavigationBar: GfBottomBar(
-        child: GfButton(
-          label: 'Buat Laporan',
-          icon: Icons.add_rounded,
-          onPressed: () => _create(),
-        ),
-      ),
+      floatingActionButton: widget.asMainTab
+          ? FloatingActionButton.extended(
+              heroTag: 'cs_create_report',
+              onPressed: () => _create(),
+              backgroundColor: context.colors.primary,
+              foregroundColor: Colors.white,
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('Buat Laporan',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+            )
+          : null,
+      bottomNavigationBar: widget.asMainTab
+          ? const AppBottomNav(currentIndex: NavTab.help)
+          : GfBottomBar(
+              child: GfButton(
+                label: 'Buat Laporan',
+                icon: Icons.add_rounded,
+                onPressed: () => _create(),
+              ),
+            ),
     );
   }
 }

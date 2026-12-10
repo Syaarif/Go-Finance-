@@ -6,6 +6,7 @@ import 'package:go_finance/core/theme/app_text_styles.dart';
 import 'package:go_finance/core/widgets/profile_action.dart';
 import 'package:go_finance/core/widgets/rounded_square_icon.dart';
 import 'package:go_finance/features/bills/pages/bills_page.dart';
+import 'package:go_finance/features/governance/pages/cs_report_list_page.dart';
 import 'package:go_finance/l10n/generated/app_localizations.dart';
 import 'package:go_finance/features/home/pages/home_page.dart';
 import 'package:go_finance/features/receipts/pages/upload_receipt_page.dart';
@@ -14,7 +15,7 @@ import 'package:go_finance/features/social/pages/friends_page.dart';
 import 'package:go_finance/features/transactions/pages/transactions_page.dart';
 
 /// Enum tab utama pada Bottom Navigation Go Finance.
-enum NavTab { home, transactions, savings, bills, social }
+enum NavTab { home, transactions, savings, bills, social, help }
 
 // ===== BOTTOM NAV START: pakai di halaman lain =====
 // Pada Scaffold: bottomNavigationBar: AppBottomNav(currentIndex: NavTab.bills)
@@ -50,6 +51,9 @@ class AppBottomNav extends StatelessWidget {
         break;
       case NavTab.social:
         destination = const FriendsPage();
+        break;
+      case NavTab.help:
+        destination = const CsReportListPage(asMainTab: true);
         break;
     }
 
@@ -164,6 +168,14 @@ class AppBottomNav extends StatelessWidget {
                   icon: Icons.people_rounded,
                   isActive: currentIndex == NavTab.social,
                   onTap: () => _handleTabTap(context, NavTab.social),
+                ),
+              ),
+              Expanded(
+                child: _NavBarItemIcon(
+                  label: 'Bantuan',
+                  icon: Icons.support_agent_rounded,
+                  isActive: currentIndex == NavTab.help,
+                  onTap: () => _handleTabTap(context, NavTab.help),
                 ),
               ),
             ],
@@ -352,6 +364,7 @@ class MainTabPlaceholderPage extends StatelessWidget {
         return 'assets/svg/nav_savings.svg';
       case NavTab.bills:
       case NavTab.social:
+      case NavTab.help:
         return 'assets/svg/nav_bills.svg';
     }
   }

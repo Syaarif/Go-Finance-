@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -126,30 +128,57 @@ class _CreateRabSheetState extends State<_CreateRabSheet> {
   }
 }
 
-/// Controller satu baris tabel RAB.
-class _RowCtrl {
+/// Satu baris tabel RAB yang tersinkron live dengan server.
+class _LiveRow {
+  _LiveRow(RabItem item)
+      : id = item.id,
+        synced = item,
+        updatedByName = item.updatedByName,
+        name = TextEditingController(text: item.itemName),
+        category = TextEditingController(text: item.category),
+        qty = TextEditingController(text: _fmtQty(item.qty)),
+        unit = TextEditingController(text: item.unit),
+        price = TextEditingController(text: _fmtPrice(item.unitPrice)),
+        notes = TextEditingController(text: item.notes) {
+    for (var i = 0; i < 6; i++) {
+      focus.add(FocusNode());
+    }
+  }
+
+  /// Kunci stabil untuk widget (tidak berubah saat baris baru mendapat id).
+  final Key key = UniqueKey();
+  String? id;
+  RabItem synced;
+  String updatedByName;
   final TextEditingController name;
   final TextEditingController category;
   final TextEditingController qty;
   final TextEditingController unit;
   final TextEditingController price;
   final TextEditingController notes;
+  final List<FocusNode> focus = [];
 
-  _RowCtrl(RabItem item)
-      : name = TextEditingController(text: item.itemName),
-        category = TextEditingController(text: item.category),
-        qty = TextEditingController(
-            text: item.qty == item.qty.roundToDouble()
-                ? item.qty.toInt().toString()
-                : item.qty.toString()),
-        unit = TextEditingController(text: item.unit),
-        price = TextEditingController(
-            text: item.unitPrice > 0
-                ? formatRupiah(item.unitPrice).replaceFirst('Rp ', '')
-                : ''),
-        notes = TextEditingController(text: item.notes);
+  Timer? debounce;
+  bool dirty = false;
+  bool saving = false;
+  bool queued = false;
+  String? error;
+  DateTime? remoteFlashUntil;
+
+  static String _fmtQty(double q) =>
+      q == q.roundToDouble() ? q.toInt().toString() : q.toString();
+  static String _fmtPrice(double p) =>
+      p > 0 ? formatRupiah(p).replaceFirst('Rp ', '') : '';
+
+  bool get hasFocus => focus.any((f) => f.hasFocus);
+
+  /// Baris sedang dipegang pengguna lokal -> jangan ditimpa data server.
+  bool get isLocallyActive => dirty || saving || queued || hasFocus;
+
+  bool get isBlankNew => id == null && toItem().itemName.isEmpty;
 
   RabItem toItem() => RabItem(
+        id: id,
         itemName: name.text.trim(),
         category: category.text.trim(),
         qty: double.tryParse(qty.text.replaceAll(',', '.')) ?? 0,
@@ -158,123 +187,317 @@ class _RowCtrl {
         notes: notes.text.trim(),
       );
 
+  void _setText(TextEditingController c, String v) {
+    if (c.text != v) c.text = v;
+  }
+
+  /// Terapkan versi server ke controller (hanya saat baris tidak aktif).
+  void applyServer(RabItem item) {
+    id = item.id;
+    synced = item;
+    updatedByName = item.updatedByName;
+    _setText(name, item.itemName);
+    _setText(category, item.category);
+    _setText(qty, _fmtQty(item.qty));
+    _setText(unit, item.unit);
+    _setText(price, _fmtPrice(item.unitPrice));
+    _setText(notes, item.notes);
+  }
+
   void dispose() {
+    debounce?.cancel();
     for (final c in [name, category, qty, unit, price, notes]) {
       c.dispose();
+    }
+    for (final f in focus) {
+      f.dispose();
     }
   }
 }
 
-/// Editor RAB Kegiatan ala spreadsheet (desain A10) dengan mekanisme
-/// kunci izin edit: Member wajib minta izin ke Group Admin (desain A11).
+/// Editor RAB Kegiatan ala spreadsheet (desain A10) dengan edit LIVE:
+/// - Group Admin selalu bisa mengedit.
+/// - Anggota wajib meminta izin (desain A11); setelah disetujui admin, anggota
+///   bisa mengedit secara live sampai izin dicabut atau RAB difinalisasi.
+/// - Setiap baris tersimpan otomatis & perubahan anggota lain muncul langsung.
 class RabEditorPage extends StatefulWidget {
   final String orgId;
   final String rabId;
 
-  const RabEditorPage({super.key, required this.orgId, required this.rabId});
+  /// Interval sinkronisasi live (dapat diperpendek di pengujian).
+  final Duration pollInterval;
+
+  const RabEditorPage({
+    super.key,
+    required this.orgId,
+    required this.rabId,
+    this.pollInterval = const Duration(seconds: 3),
+  });
 
   @override
   State<RabEditorPage> createState() => _RabEditorPageState();
 }
 
-class _RabEditorPageState extends State<RabEditorPage> {
+class _RabEditorPageState extends State<RabEditorPage>
+    with WidgetsBindingObserver {
+  static const _saveDelay = Duration(milliseconds: 700);
+
   late String _rabId;
-  final List<_RowCtrl> _rows = [];
+  final List<_LiveRow> _rows = [];
+  Timer? _poll;
   bool _loading = true;
-  bool _dirty = false;
-  bool _finalize = false;
-  bool _isSaving = false;
+  bool _polling = false;
+  bool _wasEditable = false;
+  bool _leaving = false;
 
   @override
   void initState() {
     super.initState();
     _rabId = widget.rabId;
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   @override
   void dispose() {
+    _poll?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     for (final r in _rows) {
       r.dispose();
     }
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _startPolling();
+      _sync();
+    } else if (state == AppLifecycleState.paused) {
+      _poll?.cancel();
+    }
+  }
+
+  OrganizationProvider get _p => context.read<OrganizationProvider>();
+
+  bool _editableFor(RabDetail? d) =>
+      d != null &&
+      OrgPermissions.canEditRab(d.myRole,
+          canEditNow: d.canEditNow, isFinalized: d.rab.isFinalized);
+
+  bool get _hasPending => _rows.any((r) => r.dirty || r.saving || r.queued);
+  bool get _hasError => _rows.any((r) => r.error != null);
+
+  void _startPolling() {
+    _poll?.cancel();
+    _poll = Timer.periodic(widget.pollInterval, (_) => _sync());
+  }
+
   Future<void> _load() async {
     setState(() => _loading = true);
-    final p = context.read<OrganizationProvider>();
+    final p = _p;
     final futures = <Future<void>>[
       if (p.rabsOf(widget.orgId).isEmpty) p.loadRabs(widget.orgId),
       if (p.detailOf(widget.orgId) == null) p.loadDetail(widget.orgId),
     ];
-    final detail = await p.loadRabDetail(orgId: widget.orgId, rabId: _rabId);
+    final cached = p.rabDetailOf(_rabId);
+    final detail = await p.loadRabDetail(
+        orgId: widget.orgId, rabId: _rabId, editing: _editableFor(cached));
     await Future.wait(futures);
     if (!mounted) return;
-    _resetRows(detail?.items ?? const []);
-    setState(() {
-      _loading = false;
-      _finalize = detail?.rab.isFinalized ?? false;
-    });
-  }
-
-  void _resetRows(List<RabItem> items) {
     for (final r in _rows) {
       r.dispose();
     }
     _rows
       ..clear()
-      ..addAll(items.map(_RowCtrl.new));
-    _dirty = false;
+      ..addAll((detail?.items ?? const <RabItem>[]).map(_LiveRow.new));
+    _wasEditable = _editableFor(detail);
+    setState(() => _loading = false);
+    _startPolling();
+  }
+
+  /// Tarik versi terbaru dari server & gabungkan tanpa mengganggu ketikan.
+  Future<void> _sync() async {
+    if (_polling || _loading || _leaving || !mounted) return;
+    _polling = true;
+    try {
+      final p = _p;
+      final d = await p.loadRabDetail(
+        orgId: widget.orgId,
+        rabId: _rabId,
+        editing: _editableFor(p.rabDetailOf(_rabId)),
+        silent: true,
+      );
+      if (d == null || !mounted) return;
+      final editable = _editableFor(d);
+      if (_wasEditable && !editable) {
+        _dropUnsaved();
+        showGfSnack(
+          context,
+          d.rab.isFinalized
+              ? 'RAB telah difinalisasi Admin Grup. Tabel terkunci.'
+              : 'Izin edit kamu dicabut Admin Grup.',
+          error: true,
+        );
+      } else if (!_wasEditable && editable && !d.isGroupAdmin) {
+        showGfSnack(context, 'Izin edit disetujui! Kamu bisa mengedit RAB sekarang.');
+      }
+      _wasEditable = editable;
+      setState(() => _merge(d.items));
+    } finally {
+      _polling = false;
+    }
+  }
+
+  void _dropUnsaved() {
+    for (final r in _rows) {
+      r.debounce?.cancel();
+      r.dirty = false;
+      r.queued = false;
+      r.error = null;
+    }
+    _rows.removeWhere((r) {
+      if (r.id == null) {
+        r.dispose();
+        return true;
+      }
+      return false;
+    });
+  }
+
+  void _merge(List<RabItem> serverItems) {
+    final byId = {for (final r in _rows) if (r.id != null) r.id!: r};
+    final serverIds = <String>{};
+    final ordered = <_LiveRow>[];
+    final now = DateTime.now();
+    for (final item in serverItems) {
+      final id = item.id;
+      if (id == null) continue;
+      serverIds.add(id);
+      final row = byId[id];
+      if (row == null) {
+        ordered.add(_LiveRow(item)
+          ..remoteFlashUntil = now.add(const Duration(seconds: 3)));
+        continue;
+      }
+      if (!row.isLocallyActive && !row.synced.sameContentAs(item)) {
+        row.applyServer(item);
+        row.remoteFlashUntil = now.add(const Duration(seconds: 3));
+      } else if (!row.isLocallyActive) {
+        row.updatedByName = item.updatedByName;
+      }
+      ordered.add(row);
+    }
+    // Baris yang dihapus anggota lain: buang bila tidak sedang dipegang.
+    for (final r in _rows) {
+      if (r.id != null && !serverIds.contains(r.id)) {
+        if (r.isLocallyActive) {
+          ordered.add(r);
+        } else {
+          r.dispose();
+        }
+      }
+    }
+    // Baris baru lokal yang belum tersimpan tetap di bawah.
+    ordered.addAll(_rows.where((r) => r.id == null));
+    _rows
+      ..clear()
+      ..addAll(ordered);
+  }
+
+  void _onEdited(_LiveRow row) {
+    row.dirty = true;
+    row.error = null;
+    row.debounce?.cancel();
+    row.debounce = Timer(_saveDelay, () => _flush(row));
+    setState(() {});
+  }
+
+  Future<void> _flush(_LiveRow row) async {
+    row.debounce?.cancel();
+    if (!mounted || !_rows.contains(row)) return;
+    if (row.saving) {
+      row.queued = true;
+      return;
+    }
+    if (!row.dirty) return;
+    final item = row.toItem();
+    // Baris baru tanpa nama belum dikirim agar tidak ada baris kosong.
+    if (row.id == null && item.itemName.isEmpty) return;
+    setState(() {
+      row.saving = true;
+      row.dirty = false;
+    });
+    final saved = await _p.upsertRabItem(
+        orgId: widget.orgId, rabId: _rabId, item: item);
+    if (!mounted) return;
+    setState(() {
+      row.saving = false;
+      if (saved != null) {
+        row.id = saved.id;
+        row.synced = saved;
+        row.updatedByName = saved.updatedByName;
+        row.error = null;
+      } else {
+        final msg = _p.error ?? 'Gagal menyimpan baris.';
+        if (msg.contains('dihapus')) {
+          _rows.remove(row);
+          row.dispose();
+          showGfSnack(context, 'Baris yang kamu edit sudah dihapus anggota lain.',
+              error: true);
+          return;
+        }
+        row.error = msg;
+        row.dirty = true;
+      }
+    });
+    if (row.queued && _rows.contains(row)) {
+      row.queued = false;
+      row.dirty = true;
+      await _flush(row);
+    }
+  }
+
+  Future<void> _flushAll() async {
+    await Future.wait(_rows
+        .where((r) => r.dirty || r.queued)
+        .map((r) => _flush(r)));
   }
 
   void _addRow() {
-    setState(() {
-      _rows.add(_RowCtrl(const RabItem(itemName: '', unit: 'pcs')));
-      _dirty = true;
+    final row = _LiveRow(const RabItem(itemName: '', unit: 'pcs'));
+    setState(() => _rows.add(row));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _rows.contains(row)) row.focus.first.requestFocus();
     });
   }
 
-  void _removeRow(int i) {
-    setState(() {
-      _rows.removeAt(i).dispose();
-      _dirty = true;
-    });
-  }
-
-  Future<void> _save(RabDetail d) async {
-    if (_isSaving) return;
-    final items = _rows.map((r) => r.toItem()).toList();
-    if (items.any((i) => i.itemName.isEmpty && (i.unitPrice > 0))) {
-      showGfSnack(context, 'Nama item wajib diisi untuk setiap baris berharga.',
-          error: true);
+  Future<void> _removeRow(_LiveRow row) async {
+    row.debounce?.cancel();
+    if (row.id == null) {
+      setState(() => _rows.remove(row));
+      row.dispose();
       return;
     }
-    if (!d.isGroupAdmin) {
-      final ok = await showGfConfirmDialog(
-        context,
-        title: 'Simpan Perubahan RAB?',
-        message:
-            'Izin edit kamu berlaku 1x simpan. Setelah disimpan, RAB akan terkunci kembali.',
-        confirmLabel: 'Simpan',
-      );
-      if (!ok || !mounted) return;
-    }
-    setState(() => _isSaving = true);
-    final p = context.read<OrganizationProvider>();
-    final ok = await p.saveRabItems(
-      orgId: widget.orgId,
-      rabId: _rabId,
-      items: items,
-      finalize: d.isGroupAdmin && _finalize,
+    final item = row.toItem();
+    final ok = await showGfConfirmDialog(
+      context,
+      title: 'Hapus baris?',
+      message:
+          '"${item.itemName.isEmpty ? 'Baris tanpa nama' : item.itemName}" akan dihapus untuk semua anggota.',
+      confirmLabel: 'Hapus',
+      danger: true,
     );
+    if (!ok || !mounted) return;
+    final p = _p;
+    final done =
+        await p.deleteRabItem(orgId: widget.orgId, rabId: _rabId, itemId: row.id!);
     if (!mounted) return;
-    setState(() => _isSaving = false);
-    if (ok) {
-      _resetRows(p.rabDetailOf(_rabId)?.items ?? items);
-      setState(() {});
-      showGfSnack(context, 'RAB berhasil disimpan.');
+    if (done) {
+      setState(() => _rows.remove(row));
+      row.dispose();
     } else {
-      showGfSnack(context, p.error ?? 'Gagal menyimpan RAB.', error: true);
+      showGfSnack(context, p.error ?? 'Gagal menghapus baris.', error: true);
     }
   }
 
@@ -290,9 +513,7 @@ class _RabEditorPageState extends State<RabEditorPage> {
       builder: (_) => _EditRequestSheet(
         orgId: widget.orgId,
         rab: d.rab,
-        orgName:
-            context.read<OrganizationProvider>().detailOf(widget.orgId)?.organization.name ??
-                '',
+        orgName: _p.detailOf(widget.orgId)?.organization.name ?? '',
       ),
     );
     if (ok == true && mounted) {
@@ -301,7 +522,7 @@ class _RabEditorPageState extends State<RabEditorPage> {
   }
 
   Future<void> _respondEdit(RabEditRequest r, bool approve) async {
-    final p = context.read<OrganizationProvider>();
+    final p = _p;
     final ok = await p.respondRabEdit(
       orgId: widget.orgId,
       rabId: _rabId,
@@ -313,27 +534,95 @@ class _RabEditorPageState extends State<RabEditorPage> {
       context,
       ok
           ? (approve
-              ? '${r.requesterName} diizinkan mengedit RAB (1x simpan).'
+              ? '${r.requesterName} sekarang bisa mengedit RAB secara live.'
               : 'Permintaan izin ditolak.')
           : (p.error ?? 'Gagal memproses izin.'),
       error: !ok,
     );
   }
 
+  Future<void> _revokeEdit(RabEditRequest r) async {
+    final confirm = await showGfConfirmDialog(
+      context,
+      title: 'Cabut izin edit?',
+      message: '${r.requesterName} tidak bisa mengedit RAB ini lagi sampai meminta izin baru.',
+      confirmLabel: 'Cabut Izin',
+      danger: true,
+    );
+    if (!confirm || !mounted) return;
+    final p = _p;
+    final ok = await p.revokeRabEdit(
+        orgId: widget.orgId, rabId: _rabId, requestId: r.id);
+    if (!mounted) return;
+    showGfSnack(context,
+        ok ? 'Izin edit ${r.requesterName} dicabut.' : (p.error ?? 'Gagal mencabut izin.'),
+        error: !ok);
+  }
+
+  Future<void> _toggleFinal(RabDetail d) async {
+    final finalize = !d.rab.isFinalized;
+    if (finalize) await _flushAll();
+    if (!mounted) return;
+    final confirm = await showGfConfirmDialog(
+      context,
+      title: finalize ? 'Finalisasi RAB?' : 'Buka kembali RAB?',
+      message: finalize
+          ? 'RAB akan terkunci untuk semua anggota dan seluruh izin edit dicabut.'
+          : 'RAB kembali ke DRAFT. Anggota perlu meminta izin edit lagi.',
+      confirmLabel: finalize ? 'Finalisasi' : 'Buka Kembali',
+    );
+    if (!confirm || !mounted) return;
+    final p = _p;
+    final ok = await p.setRabFinalized(
+        orgId: widget.orgId, rabId: _rabId, finalized: finalize);
+    if (!mounted) return;
+    if (ok) {
+      _wasEditable = _editableFor(p.rabDetailOf(_rabId));
+      setState(() => _merge(p.rabDetailOf(_rabId)?.items ?? const []));
+    }
+    showGfSnack(
+      context,
+      ok
+          ? (finalize ? 'RAB difinalisasi & terkunci.' : 'RAB dibuka kembali.')
+          : (p.error ?? 'Gagal mengubah status RAB.'),
+      error: !ok,
+    );
+  }
+
   Future<void> _switchRab(String id) async {
     if (id == _rabId) return;
-    if (_dirty) {
-      final discard = await showGfConfirmDialog(
-        context,
-        title: 'Buang perubahan?',
-        message: 'Perubahan yang belum disimpan akan hilang.',
-        confirmLabel: 'Buang',
-        danger: true,
-      );
-      if (!discard) return;
-    }
+    await _flushAll();
+    if (!mounted) return;
     setState(() => _rabId = id);
     await _load();
+  }
+
+  Future<void> _leave() async {
+    if (_leaving) return;
+    _leaving = true;
+    _poll?.cancel();
+    FocusScope.of(context).unfocus();
+    await _flushAll();
+    // Tunggu penyimpanan yang masih berjalan (maks. ~5 detik).
+    for (var i = 0; i < 50 && _rows.any((r) => r.saving); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (!mounted) return;
+    if (_hasError) {
+      final discard = await showGfConfirmDialog(
+        context,
+        title: 'Ada baris gagal tersimpan',
+        message: 'Keluar sekarang akan membuang perubahan yang gagal tersimpan.',
+        confirmLabel: 'Keluar',
+        danger: true,
+      );
+      if (!discard || !mounted) {
+        _leaving = false;
+        _startPolling();
+        return;
+      }
+    }
+    Navigator.of(context).pop();
   }
 
   @override
@@ -344,20 +633,9 @@ class _RabEditorPageState extends State<RabEditorPage> {
     final balance = p.detailOf(widget.orgId)?.organization.treasuryBalance ?? 0;
 
     return PopScope(
-      canPop: !_dirty,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        final discard = await showGfConfirmDialog(
-          context,
-          title: 'Keluar tanpa menyimpan?',
-          message: 'Perubahan RAB yang belum disimpan akan hilang.',
-          confirmLabel: 'Keluar',
-          danger: true,
-        );
-        if (discard && context.mounted) {
-          setState(() => _dirty = false);
-          Navigator.of(context).pop();
-        }
+      canPop: !_hasPending && !_hasError,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leave();
       },
       child: Scaffold(
         backgroundColor: context.colors.canvas,
@@ -365,11 +643,16 @@ class _RabEditorPageState extends State<RabEditorPage> {
           context,
           title: 'RAB Kegiatan',
           actions: [
+            if (d != null && _editableFor(d))
+              Padding(
+                padding: const EdgeInsets.only(right: AppSpacing.xs),
+                child: Center(child: _SaveIndicator(rows: _rows)),
+              ),
             IconButton(
               tooltip: 'Muat ulang',
               icon: Icon(Icons.refresh_rounded,
                   color: context.colors.primaryText),
-              onPressed: _isSaving ? null : _load,
+              onPressed: _hasPending ? null : _load,
             ),
           ],
         ),
@@ -391,36 +674,22 @@ class _RabEditorPageState extends State<RabEditorPage> {
                     )
                   : _buildBody(context, p, d, rabs, balance),
         ),
-        bottomNavigationBar: d != null &&
-                OrgPermissions.canEditRab(d.myRole, canEditNow: d.canEditNow)
-            ? GfBottomBar(
-                child: GfButton(
-                  label: 'Simpan Perubahan RAB',
-                  icon: Icons.save_outlined,
-                  loading: _isSaving,
-                  onPressed: () => _save(d),
-                ),
-              )
-            : null,
       ),
     );
   }
 
   Widget _buildBody(BuildContext context, OrganizationProvider p, RabDetail d,
       List<RabModel> rabs, double balance) {
-    final editable = OrgPermissions.canEditRab(d.myRole, canEditNow: d.canEditNow);
+    final editable = _editableFor(d);
     final liveTotal = RabItem.totalOf(_rows.map((r) => r.toItem()));
     final remaining = balance - liveTotal;
+    final others = d.otherActiveEditors;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(AppSpacing.pageHorizontal,
           AppSpacing.sm, AppSpacing.pageHorizontal, AppSpacing.xxl),
       children: [
-        _RabSelector(
-          current: d.rab,
-          rabs: rabs,
-          onSelected: _switchRab,
-        ),
+        _RabSelector(current: d.rab, rabs: rabs, onSelected: _switchRab),
         const SizedBox(height: AppSpacing.md),
         GfCard(
           padding: const EdgeInsets.all(AppSpacing.md),
@@ -444,96 +713,54 @@ class _RabEditorPageState extends State<RabEditorPage> {
           ),
         ),
         const SizedBox(height: AppSpacing.md),
-        if (d.isGroupAdmin && d.pendingEditRequests.isNotEmpty) ...[
-          const GfSectionLabel('Permintaan Izin Edit'),
-          for (final r in d.pendingEditRequests) ...[
-            _EditRequestCard(
-              request: r,
-              busy: p.isBusy('rab_resp_${r.id}'),
-              onApprove: () => _respondEdit(r, true),
-              onReject: () => _respondEdit(r, false),
+        _LivePresenceBar(editors: others, live: !d.rab.isFinalized),
+        const SizedBox(height: AppSpacing.sm),
+        if (d.isGroupAdmin) ...[
+          if (d.pendingEditRequests.isNotEmpty) ...[
+            const GfSectionLabel('Permintaan Izin Edit'),
+            for (final r in d.pendingEditRequests) ...[
+              _EditRequestCard(
+                request: r,
+                busy: p.isBusy('rab_resp_${r.id}'),
+                onApprove: () => _respondEdit(r, true),
+                onReject: () => _respondEdit(r, false),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+            ],
+          ],
+          if (d.editors.isNotEmpty) ...[
+            const GfSectionLabel('Anggota dengan Izin Edit'),
+            _EditorsCard(
+              editors: d.editors,
+              busyOf: (r) => p.isBusy('rab_resp_${r.id}'),
+              onRevoke: _revokeEdit,
             ),
             const SizedBox(height: AppSpacing.sm),
           ],
-          const SizedBox(height: AppSpacing.xs),
         ],
-        if (!editable)
-          GfInfoBanner(
-            tone: GfTone.warning,
-            icon: Icons.lock_outline_rounded,
-            text: d.hasPendingEditRequest
-                ? 'RAB terkunci. Permintaan izin edit kamu sedang ditinjau Admin Grup.'
-                : 'RAB sedang dikunci oleh Group Admin. Minta izin untuk mengedit.',
-            action: d.hasPendingEditRequest
-                ? const GfStatusBadge(
-                    label: 'Menunggu Persetujuan Admin',
-                    tone: GfTone.warning,
-                  )
-                : SizedBox(
-                    height: 32,
-                    child: ElevatedButton(
-                      onPressed: () => _requestEdit(d),
-                      style: ElevatedButton.styleFrom(
-                        elevation: 0,
-                        backgroundColor: context.colors.primary,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(AppSpacing.radiusSm)),
-                      ),
-                      child: const Text('Minta Izin Edit ke Admin',
-                          style: TextStyle(
-                              fontSize: 11, fontWeight: FontWeight.w700)),
-                    ),
-                  ),
-          )
-        else if (!d.isGroupAdmin)
-          const GfInfoBanner(
-            icon: Icons.lock_open_rounded,
-            text:
-                'Izin edit aktif. Izin berlaku 1x simpan dan RAB akan terkunci otomatis setelah disimpan.',
-          ),
+        _accessBanner(d, editable),
         const SizedBox(height: AppSpacing.md),
         _RabTable(
           rows: _rows,
           editable: editable,
-          onChanged: () => setState(() => _dirty = true),
+          onEdited: _onEdited,
+          onSubmitted: _flush,
           onRemove: _removeRow,
         ),
         if (editable) ...[
           const SizedBox(height: AppSpacing.sm),
-          Row(
-            children: [
-              TextButton.icon(
-                onPressed: _addRow,
-                icon: Icon(Icons.add_rounded,
-                    size: 18, color: context.colors.primaryText),
-                label: Text('Tambah Baris',
-                    style: TextStyle(
-                        color: context.colors.primaryText,
-                        fontWeight: FontWeight.w700)),
-              ),
-              const Spacer(),
-              if (_dirty)
-                const GfStatusBadge(
-                    label: 'Belum disimpan', tone: GfTone.warning),
-            ],
-          ),
-          if (OrgPermissions.canFinalizeRab(d.myRole))
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              value: _finalize,
-              activeColor: context.colors.primary,
-              onChanged: (v) => setState(() {
-                _finalize = v ?? false;
-                _dirty = true;
-              }),
-              title: Text('Finalisasi RAB (status FINAL)',
-                  style: AppTextStyles.footnote.copyWith(
-                      color: context.colors.textPrimary, fontSize: 13)),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _addRow,
+              icon: Icon(Icons.add_rounded,
+                  size: 18, color: context.colors.primaryText),
+              label: Text('Tambah Baris',
+                  style: TextStyle(
+                      color: context.colors.primaryText,
+                      fontWeight: FontWeight.w700)),
             ),
+          ),
         ],
         const SizedBox(height: AppSpacing.sm),
         Container(
@@ -555,7 +782,77 @@ class _RabEditorPageState extends State<RabEditorPage> {
             ],
           ),
         ),
+        if (OrgPermissions.canFinalizeRab(d.myRole)) ...[
+          const SizedBox(height: AppSpacing.md),
+          GfButton(
+            label: d.rab.isFinalized ? 'Buka Kembali RAB' : 'Finalisasi RAB',
+            icon: d.rab.isFinalized
+                ? Icons.lock_open_rounded
+                : Icons.verified_outlined,
+            style: d.rab.isFinalized
+                ? GfButtonStyle.outlined
+                : GfButtonStyle.primary,
+            loading: p.isBusy('rab_status_$_rabId'),
+            onPressed: _hasPending ? null : () => _toggleFinal(d),
+          ),
+        ],
       ],
+    );
+  }
+
+  Widget _accessBanner(RabDetail d, bool editable) {
+    if (d.isOversight) {
+      return const GfInfoBanner(
+        tone: GfTone.info,
+        icon: Icons.visibility_outlined,
+        text: 'Mode pengawasan System Admin — RAB hanya dapat dilihat.',
+      );
+    }
+    if (d.rab.isFinalized) {
+      return const GfInfoBanner(
+        icon: Icons.verified_rounded,
+        text: 'RAB sudah FINAL dan terkunci untuk semua anggota.',
+      );
+    }
+    if (d.isGroupAdmin) {
+      return const GfInfoBanner(
+        icon: Icons.bolt_rounded,
+        text:
+            'Edit live aktif. Setiap perubahan tersimpan otomatis dan langsung terlihat oleh anggota lain.',
+      );
+    }
+    if (editable) {
+      return const GfInfoBanner(
+        icon: Icons.lock_open_rounded,
+        text:
+            'Izin edit dari Admin aktif. Perubahanmu tersimpan otomatis & terlihat live oleh anggota lain.',
+      );
+    }
+    return GfInfoBanner(
+      tone: GfTone.warning,
+      icon: Icons.lock_outline_rounded,
+      text: d.hasPendingEditRequest
+          ? 'RAB terkunci. Permintaan izin edit kamu sedang ditinjau Admin Grup.'
+          : 'RAB dikunci Admin Grup. Minta izin untuk ikut mengedit secara live.',
+      action: d.hasPendingEditRequest
+          ? const GfStatusBadge(label: 'Menunggu Admin', tone: GfTone.warning)
+          : SizedBox(
+              height: 32,
+              child: ElevatedButton(
+                onPressed: () => _requestEdit(d),
+                style: ElevatedButton.styleFrom(
+                  elevation: 0,
+                  backgroundColor: context.colors.primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppSpacing.radiusSm)),
+                ),
+                child: const Text('Minta Izin Edit',
+                    style:
+                        TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+              ),
+            ),
     );
   }
 
@@ -576,6 +873,405 @@ class _RabEditorPageState extends State<RabEditorPage> {
               style: AppTextStyles.billAmount.copyWith(color: c, fontSize: 13)),
         ),
       ],
+    );
+  }
+}
+
+/// Status simpan otomatis di app bar: Menyimpan… / Tersimpan / Gagal.
+class _SaveIndicator extends StatelessWidget {
+  final List<_LiveRow> rows;
+  const _SaveIndicator({required this.rows});
+
+  @override
+  Widget build(BuildContext context) {
+    final failed = rows.any((r) => r.error != null);
+    final busy = rows.any((r) => r.saving || r.dirty || r.queued);
+    final (IconData icon, String label, Color color) = failed
+        ? (Icons.error_outline_rounded, 'Gagal', context.colors.negative)
+        : busy
+            ? (Icons.sync_rounded, 'Menyimpan…', context.colors.warningText)
+            : (Icons.cloud_done_outlined, 'Tersimpan', context.colors.primaryText);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 15, color: color),
+        const SizedBox(width: 3),
+        Text(label,
+            style: AppTextStyles.footnote.copyWith(
+                color: color, fontSize: 11, fontWeight: FontWeight.w700)),
+      ],
+    );
+  }
+}
+
+/// Indikator siapa saja yang sedang mengedit RAB secara live.
+class _LivePresenceBar extends StatelessWidget {
+  final List<RabActiveEditor> editors;
+  final bool live;
+  const _LivePresenceBar({required this.editors, required this.live});
+
+  @override
+  Widget build(BuildContext context) {
+    final names = editors.map((e) => e.name.split(' ').first).toList();
+    final text = !live
+        ? 'Sinkron live nonaktif (RAB final)'
+        : names.isEmpty
+            ? 'Sinkron live aktif • belum ada anggota lain yang mengedit'
+            : names.length <= 2
+                ? '${names.join(' & ')} sedang mengedit'
+                : '${names.take(2).join(', ')} +${names.length - 2} sedang mengedit';
+    return Container(
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: context.colors.surface,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        border: Border.all(color: context.colors.border),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: live ? context.colors.primary : context.colors.mutedText,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyles.footnote.copyWith(
+                  color: context.colors.textPrimary, fontSize: 11.5),
+            ),
+          ),
+          if (editors.isNotEmpty)
+            SizedBox(
+              height: 26,
+              width: 18.0 * editors.take(3).length + 8,
+              child: Stack(
+                children: [
+                  for (var i = 0; i < editors.take(3).length; i++)
+                    Positioned(
+                      left: i * 18.0,
+                      child: GfAvatar(initials: editors[i].initials, size: 26),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Daftar anggota yang memegang izin edit + tombol cabut (khusus admin).
+class _EditorsCard extends StatelessWidget {
+  final List<RabEditRequest> editors;
+  final bool Function(RabEditRequest) busyOf;
+  final ValueChanged<RabEditRequest> onRevoke;
+
+  const _EditorsCard({
+    required this.editors,
+    required this.busyOf,
+    required this.onRevoke,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GfCard(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+      child: Column(
+        children: [
+          for (var i = 0; i < editors.length; i++) ...[
+            ListTile(
+              dense: true,
+              leading: GfAvatar(initials: editors[i].initials, size: 32),
+              title: Text(editors[i].requesterName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyles.billName.copyWith(
+                      color: context.colors.textPrimary, fontSize: 13)),
+              subtitle: Text('Boleh edit live',
+                  style: AppTextStyles.footnote.copyWith(
+                      color: context.colors.primaryText, fontSize: 11)),
+              trailing: busyOf(editors[i])
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: context.colors.negative))
+                  : TextButton(
+                      onPressed: () => onRevoke(editors[i]),
+                      child: Text('Cabut',
+                          style: TextStyle(
+                              color: context.colors.negative,
+                              fontWeight: FontWeight.w700)),
+                    ),
+            ),
+            if (i != editors.length - 1)
+              Divider(height: 1, color: context.colors.border),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _RabTable extends StatelessWidget {
+  final List<_LiveRow> rows;
+  final bool editable;
+  final ValueChanged<_LiveRow> onEdited;
+  final ValueChanged<_LiveRow> onSubmitted;
+  final ValueChanged<_LiveRow> onRemove;
+
+  const _RabTable({
+    required this.rows,
+    required this.editable,
+    required this.onEdited,
+    required this.onSubmitted,
+    required this.onRemove,
+  });
+
+  static const _headers = [
+    'No',
+    'Nama Item',
+    'Kategori',
+    'Qty',
+    'Satuan',
+    'Harga Satuan',
+    'Subtotal',
+    'Catatan',
+    'Diubah oleh',
+  ];
+  static const _widths = <double>[40, 160, 120, 60, 76, 120, 120, 150, 104];
+
+  @override
+  Widget build(BuildContext context) {
+    final widths = [..._widths, if (editable) 44.0];
+    final headerStyle = AppTextStyles.footnote.copyWith(
+      color: context.colors.textPrimary,
+      fontWeight: FontWeight.w700,
+      fontSize: 11.5,
+    );
+    final cellStyle = AppTextStyles.footnote.copyWith(
+      color: context.colors.textPrimary,
+      fontSize: 12,
+    );
+    final now = DateTime.now();
+
+    Widget cell(Widget child, double w,
+            {Alignment align = Alignment.centerLeft}) =>
+        Container(
+          width: w,
+          constraints: const BoxConstraints(minHeight: 44),
+          alignment: align,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: child,
+        );
+
+    Widget input(_LiveRow row, TextEditingController c, FocusNode f, double w,
+        {bool number = false,
+        bool money = false,
+        TextAlign align = TextAlign.left}) {
+      if (!editable) {
+        return cell(
+          Text(c.text.isEmpty ? '-' : (money ? 'Rp ${c.text}' : c.text),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: align,
+              style: cellStyle),
+          w,
+          align: align == TextAlign.right
+              ? Alignment.centerRight
+              : Alignment.centerLeft,
+        );
+      }
+      final border = OutlineInputBorder(
+        borderRadius: BorderRadius.circular(6),
+        borderSide: BorderSide(
+            color: row.error != null
+                ? context.colors.negative
+                : context.colors.border),
+      );
+      return cell(
+        TextField(
+          controller: c,
+          focusNode: f,
+          onChanged: (_) => onEdited(row),
+          onSubmitted: (_) => onSubmitted(row),
+          onTapOutside: (_) {
+            if (f.hasFocus) {
+              f.unfocus();
+              onSubmitted(row);
+            }
+          },
+          textAlign: align,
+          style: cellStyle,
+          keyboardType: number || money
+              ? const TextInputType.numberWithOptions(decimal: true)
+              : TextInputType.text,
+          inputFormatters: money
+              ? [RupiahInputFormatter()]
+              : number
+                  ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))]
+                  : null,
+          decoration: InputDecoration(
+            isDense: true,
+            filled: true,
+            fillColor: context.colors.canvas,
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+            border: border,
+            enabledBorder: border,
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(6),
+              borderSide: BorderSide(color: context.colors.primary),
+            ),
+          ),
+        ),
+        w,
+      );
+    }
+
+    Widget statusCell(_LiveRow r) {
+      if (r.error != null) {
+        return Tooltip(
+          message: r.error!,
+          child: InkWell(
+            onTap: () => onSubmitted(r),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.refresh_rounded,
+                    size: 14, color: context.colors.negative),
+                const SizedBox(width: 2),
+                Text('Ulangi',
+                    style: cellStyle.copyWith(
+                        color: context.colors.negative,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 11)),
+              ],
+            ),
+          ),
+        );
+      }
+      if (r.saving || r.dirty) {
+        return Text(r.id == null && r.isBlankNew ? 'Isi nama item' : 'Menyimpan…',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: cellStyle.copyWith(
+                color: context.colors.warningText, fontSize: 11));
+      }
+      return Text(r.updatedByName.isEmpty ? '-' : r.updatedByName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: cellStyle.copyWith(
+              color: context.colors.mutedText, fontSize: 11));
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: context.colors.surface,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        border: Border.all(color: context.colors.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              color: context.colors.softSurface,
+              child: Row(
+                children: [
+                  for (var i = 0; i < _headers.length; i++)
+                    cell(
+                      Text(_headers[i],
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: headerStyle),
+                      widths[i],
+                      align: (i == 3 || i == 5 || i == 6)
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                    ),
+                  if (editable) cell(const SizedBox.shrink(), widths.last),
+                ],
+              ),
+            ),
+            if (rows.isEmpty)
+              SizedBox(
+                width: widths.fold<double>(0, (a, b) => a + b),
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  child: Text(
+                    editable
+                        ? 'Belum ada item. Ketuk "Tambah Baris" untuk mulai.'
+                        : 'Belum ada item anggaran.',
+                    style: AppTextStyles.footnote
+                        .copyWith(color: context.colors.mutedText),
+                  ),
+                ),
+              ),
+            for (var r = 0; r < rows.length; r++)
+              AnimatedContainer(
+                key: rows[r].key,
+                duration: const Duration(milliseconds: 400),
+                decoration: BoxDecoration(
+                  color: (rows[r].remoteFlashUntil?.isAfter(now) ?? false)
+                      ? context.colors.softSurface
+                      : Colors.transparent,
+                  border: Border(
+                      top: BorderSide(
+                          color: context.colors.border, width: 0.8)),
+                ),
+                child: Row(
+                  children: [
+                    cell(Text('${r + 1}', style: cellStyle), widths[0]),
+                    input(rows[r], rows[r].name, rows[r].focus[0], widths[1]),
+                    input(rows[r], rows[r].category, rows[r].focus[1],
+                        widths[2]),
+                    input(rows[r], rows[r].qty, rows[r].focus[2], widths[3],
+                        number: true, align: TextAlign.right),
+                    input(rows[r], rows[r].unit, rows[r].focus[3], widths[4]),
+                    input(rows[r], rows[r].price, rows[r].focus[4], widths[5],
+                        money: true, align: TextAlign.right),
+                    cell(
+                      Text(
+                        formatRupiah(rows[r].toItem().subtotal),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: cellStyle.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      widths[6],
+                      align: Alignment.centerRight,
+                    ),
+                    input(rows[r], rows[r].notes, rows[r].focus[5], widths[7]),
+                    cell(statusCell(rows[r]), widths[8]),
+                    if (editable)
+                      cell(
+                        IconButton(
+                          tooltip: 'Hapus baris',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          icon: Icon(Icons.delete_outline_rounded,
+                              size: 18, color: context.colors.negative),
+                          onPressed: () => onRemove(rows[r]),
+                        ),
+                        widths.last,
+                        align: Alignment.center,
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -644,201 +1340,6 @@ class _RabSelector extends StatelessWidget {
             if (rabs.length > 1)
               Icon(Icons.keyboard_arrow_down_rounded,
                   color: context.colors.mutedText),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _RabTable extends StatelessWidget {
-  final List<_RowCtrl> rows;
-  final bool editable;
-  final VoidCallback onChanged;
-  final ValueChanged<int> onRemove;
-
-  const _RabTable({
-    required this.rows,
-    required this.editable,
-    required this.onChanged,
-    required this.onRemove,
-  });
-
-  static const _headers = [
-    'No',
-    'Nama Item',
-    'Kategori',
-    'Qty',
-    'Satuan',
-    'Harga Satuan',
-    'Subtotal',
-    'Catatan',
-  ];
-  static const _widths = <double>[40, 160, 120, 60, 76, 120, 120, 150];
-
-  @override
-  Widget build(BuildContext context) {
-    final widths = [..._widths, if (editable) 44.0];
-    final headerStyle = AppTextStyles.footnote.copyWith(
-      color: context.colors.textPrimary,
-      fontWeight: FontWeight.w700,
-      fontSize: 11.5,
-    );
-    final cellStyle = AppTextStyles.footnote.copyWith(
-      color: context.colors.textPrimary,
-      fontSize: 12,
-    );
-
-    Widget cell(Widget child, double w, {Alignment align = Alignment.centerLeft}) =>
-        Container(
-          width: w,
-          constraints: const BoxConstraints(minHeight: 44),
-          alignment: align,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-          child: child,
-        );
-
-    Widget input(TextEditingController c, double w,
-        {bool number = false, bool money = false, TextAlign align = TextAlign.left}) {
-      if (!editable) {
-        return cell(
-          Text(c.text.isEmpty ? '-' : (money ? 'Rp ${c.text}' : c.text),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              textAlign: align,
-              style: cellStyle),
-          w,
-          align: align == TextAlign.right
-              ? Alignment.centerRight
-              : Alignment.centerLeft,
-        );
-      }
-      return cell(
-        TextField(
-          controller: c,
-          onChanged: (_) => onChanged(),
-          textAlign: align,
-          style: cellStyle,
-          keyboardType: number || money
-              ? const TextInputType.numberWithOptions(decimal: true)
-              : TextInputType.text,
-          inputFormatters: money
-              ? [RupiahInputFormatter()]
-              : number
-                  ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))]
-                  : null,
-          decoration: InputDecoration(
-            isDense: true,
-            filled: true,
-            fillColor: context.colors.canvas,
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(6),
-              borderSide: BorderSide(color: context.colors.border),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(6),
-              borderSide: BorderSide(color: context.colors.border),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(6),
-              borderSide: BorderSide(color: context.colors.primary),
-            ),
-          ),
-        ),
-        w,
-      );
-    }
-
-    return Container(
-      decoration: BoxDecoration(
-        color: context.colors.surface,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-        border: Border.all(color: context.colors.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              color: context.colors.softSurface,
-              child: Row(
-                children: [
-                  for (var i = 0; i < _headers.length; i++)
-                    cell(
-                      Text(_headers[i],
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: headerStyle),
-                      widths[i],
-                      align: (i == 3 || i == 5 || i == 6)
-                          ? Alignment.centerRight
-                          : Alignment.centerLeft,
-                    ),
-                  if (editable) cell(const SizedBox.shrink(), widths.last),
-                ],
-              ),
-            ),
-            if (rows.isEmpty)
-              SizedBox(
-                width: widths.fold<double>(0, (a, b) => a + b),
-                child: Padding(
-                  padding: const EdgeInsets.all(AppSpacing.lg),
-                  child: Text(
-                    editable
-                        ? 'Belum ada item. Ketuk "Tambah Baris" untuk mulai.'
-                        : 'Belum ada item anggaran.',
-                    style: AppTextStyles.footnote
-                        .copyWith(color: context.colors.mutedText),
-                  ),
-                ),
-              ),
-            for (var r = 0; r < rows.length; r++)
-              Container(
-                decoration: BoxDecoration(
-                  border: Border(
-                      top: BorderSide(color: context.colors.border, width: 0.8)),
-                ),
-                child: Row(
-                  children: [
-                    cell(Text('${r + 1}', style: cellStyle), widths[0]),
-                    input(rows[r].name, widths[1]),
-                    input(rows[r].category, widths[2]),
-                    input(rows[r].qty, widths[3],
-                        number: true, align: TextAlign.right),
-                    input(rows[r].unit, widths[4]),
-                    input(rows[r].price, widths[5],
-                        money: true, align: TextAlign.right),
-                    cell(
-                      Text(
-                        formatRupiah(rows[r].toItem().subtotal),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: cellStyle.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                      widths[6],
-                      align: Alignment.centerRight,
-                    ),
-                    input(rows[r].notes, widths[7]),
-                    if (editable)
-                      cell(
-                        IconButton(
-                          tooltip: 'Hapus baris',
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          icon: Icon(Icons.delete_outline_rounded,
-                              size: 18, color: context.colors.negative),
-                          onPressed: () => onRemove(r),
-                        ),
-                        widths.last,
-                        align: Alignment.center,
-                      ),
-                  ],
-                ),
-              ),
           ],
         ),
       ),
@@ -1027,7 +1528,7 @@ class _EditRequestSheetState extends State<_EditRequestSheet> {
               const SizedBox(height: AppSpacing.xs),
               const GfInfoBanner(
                 text:
-                    'Status akan menjadi PENDING_PERMISSION hingga disetujui Admin.',
+                    'Setelah disetujui Admin, kamu bisa mengedit RAB secara live bersama anggota lain sampai izin dicabut atau RAB difinalisasi.',
               ),
               const SizedBox(height: AppSpacing.lg),
               Row(

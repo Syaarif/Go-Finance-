@@ -448,19 +448,6 @@ class AwsApiService {
 
   Uri _uri(String path) => Uri.parse('${AwsConfig.apiBaseUrl}$path');
 
-  String _extractError(http.Response res) {
-    try {
-      final decoded = jsonDecode(res.body);
-      if (decoded is Map) {
-        final msg = decoded['message'] ?? decoded['error'] ?? decoded['detail'];
-        if (msg != null && msg.toString().trim().isNotEmpty) {
-          return msg.toString();
-        }
-      }
-    } catch (_) {}
-    return res.body.isEmpty ? 'HTTP ${res.statusCode}' : res.body;
-  }
-
   JsonMap _decodeMap(http.Response res) {
     if (res.body.trim().isEmpty) return <String, dynamic>{};
     final decoded = jsonDecode(res.body);
@@ -497,7 +484,36 @@ class AwsApiService {
     if (res.statusCode >= 200 && res.statusCode < 300) {
       return _decodeMap(res);
     }
-    throw Exception('$errorLabel (${res.statusCode}): ${_extractError(res)}');
+    throw Exception(describeHttpError(errorLabel, res.statusCode, res.body));
+  }
+
+  /// Ubah respons error HTTP menjadi pesan yang dapat dipahami pengguna.
+  /// 404 dari API Gateway (`{"message":"Not Found"}`) berarti route belum
+  /// didaftarkan di server, bukan kesalahan input pengguna.
+  @visibleForTesting
+  static String describeHttpError(String label, int status, String body) {
+    String detail = body.isEmpty ? 'HTTP $status' : body;
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map) {
+        final msg = decoded['error'] ?? decoded['message'] ?? decoded['detail'];
+        if (msg != null && msg.toString().trim().isNotEmpty) {
+          detail = msg.toString();
+        }
+      }
+    } catch (_) {}
+    if (status == 404 &&
+        (detail == 'Not Found' || detail.startsWith('Route tidak ditemukan'))) {
+      return '$label: layanan ini belum aktif di server (404). '
+          'Hubungi admin Go Finance.';
+    }
+    if (status == 401) {
+      return '$label: sesi kamu berakhir, silakan login ulang.';
+    }
+    if (status >= 500) {
+      return '$label: server sedang bermasalah ($status). Coba lagi sebentar.';
+    }
+    return '$label: $detail';
   }
 
   List<dynamic> _dataList(JsonMap map) {
@@ -542,7 +558,8 @@ class AwsApiService {
         )
         .timeout(const Duration(seconds: 60));
     if (res.statusCode != 200 && res.statusCode != 204) {
-      throw Exception('Upload bukti ke S3 gagal (${res.statusCode}).');
+      throw Exception(
+          'Upload foto gagal (${res.statusCode}). Periksa koneksi lalu coba lagi.');
     }
     return s3Key;
   }
@@ -680,13 +697,15 @@ class AwsApiService {
         errorLabel: 'Gagal membuat RAB',
       );
 
+  /// `editing: true` sekaligus mengirim heartbeat "sedang mengedit".
   Future<JsonMap> getRabDetail({
     required String orgId,
     required String rabId,
+    bool editing = false,
   }) =>
       _request(
         'GET',
-        '/organizations/${Uri.encodeComponent(orgId)}/rabs/${Uri.encodeComponent(rabId)}',
+        '/organizations/${Uri.encodeComponent(orgId)}/rabs/${Uri.encodeComponent(rabId)}${editing ? '?editing=1' : ''}',
         errorLabel: 'Gagal memuat detail RAB',
       );
 
@@ -715,17 +734,70 @@ class AwsApiService {
         errorLabel: 'Gagal memproses izin edit',
       );
 
-  Future<JsonMap> saveRabItems({
+  String _rabPath(String orgId, String rabId) =>
+      '/organizations/${Uri.encodeComponent(orgId)}/rabs/${Uri.encodeComponent(rabId)}';
+
+  /// Simpan satu baris RAB secara live (buat baru bila `itemId` null).
+  Future<JsonMap> upsertRabItem({
+    required String orgId,
+    required String rabId,
+    String? itemId,
+    required Map<String, dynamic> item,
+  }) =>
+      _request(
+        'POST',
+        '${_rabPath(orgId, rabId)}/items/upsert',
+        body: {...item, if (itemId != null) 'item_id': itemId},
+        errorLabel: 'Gagal menyimpan baris RAB',
+      );
+
+  Future<JsonMap> deleteRabItem({
+    required String orgId,
+    required String rabId,
+    required String itemId,
+  }) =>
+      _request(
+        'POST',
+        '${_rabPath(orgId, rabId)}/items/delete',
+        body: {'item_id': itemId},
+        errorLabel: 'Gagal menghapus baris RAB',
+      );
+
+  /// `finalized` mengunci RAB untuk semua; `draft` membukanya kembali.
+  Future<JsonMap> setRabStatus({
     required String orgId,
     required String rabId,
     required String status,
-    required List<Map<String, dynamic>> items,
   }) =>
       _request(
-        'PUT',
-        '/organizations/${Uri.encodeComponent(orgId)}/rabs/${Uri.encodeComponent(rabId)}/items',
-        body: {'status': status, 'items': items},
-        errorLabel: 'Gagal menyimpan RAB',
+        'POST',
+        '${_rabPath(orgId, rabId)}/status',
+        body: {'status': status},
+        errorLabel: 'Gagal mengubah status RAB',
+      );
+
+  // ==================== CHAT GRUP ====================
+
+  Future<JsonMap> getOrganizationChat({
+    required String orgId,
+    String? afterId,
+  }) =>
+      _request(
+        'GET',
+        '/organizations/${Uri.encodeComponent(orgId)}/chat'
+            '${afterId != null && afterId.isNotEmpty ? '?after_id=${Uri.encodeComponent(afterId)}' : ''}',
+        errorLabel: 'Gagal memuat chat grup',
+      );
+
+  Future<JsonMap> sendOrganizationChat({
+    required String orgId,
+    required String message,
+  }) =>
+      _request(
+        'POST',
+        '/organizations/${Uri.encodeComponent(orgId)}/chat',
+        body: {'message': message},
+        errorLabel: 'Gagal mengirim pesan',
       );
 
   // ==================== CS, SENGKETA & PEMBATALAN ====================

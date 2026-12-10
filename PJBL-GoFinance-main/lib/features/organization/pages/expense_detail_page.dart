@@ -382,7 +382,7 @@ class _ExpenseDetailPageState extends State<ExpenseDetailPage> {
         ),
       );
     }
-    if (OrgPermissions.canRequestUndo(e)) {
+    if (OrgPermissions.canRequestUndo(e, role)) {
       return GfBottomBar(
         child: GfButton(
           label: 'Ajukan Undo Pengeluaran',

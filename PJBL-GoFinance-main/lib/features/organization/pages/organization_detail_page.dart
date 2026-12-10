@@ -6,6 +6,7 @@ import 'package:go_finance/core/theme/app_text_styles.dart';
 import 'package:go_finance/core/widgets/gf_components.dart';
 import 'package:go_finance/features/organization/models/organization_models.dart';
 import 'package:go_finance/features/organization/pages/expense_detail_page.dart';
+import 'package:go_finance/features/organization/pages/organization_chat_page.dart';
 import 'package:go_finance/features/organization/pages/rab_editor_page.dart';
 import 'package:go_finance/features/organization/pages/request_expense_page.dart';
 import 'package:go_finance/features/organization/pages/treasury_deposit_sheet.dart';
@@ -21,7 +22,15 @@ class OrganizationDetailPage extends StatefulWidget {
   final String orgId;
   final OrganizationModel? initial;
 
-  const OrganizationDetailPage({super.key, required this.orgId, this.initial});
+  /// `true` bila dibuka System Admin untuk melihat isi grup (hanya-baca).
+  final bool oversight;
+
+  const OrganizationDetailPage({
+    super.key,
+    required this.orgId,
+    this.initial,
+    this.oversight = false,
+  });
 
   @override
   State<OrganizationDetailPage> createState() => _OrganizationDetailPageState();
@@ -73,6 +82,12 @@ class _OrganizationDetailPageState extends State<OrganizationDetailPage> {
     }
   }
 
+  void _openChat(OrganizationModel org) {
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => OrganizationChatPage(orgId: org.id, initial: org),
+    ));
+  }
+
   void _openHistory() {
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => TreasuryHistoryPage(orgId: widget.orgId),
@@ -84,8 +99,15 @@ class _OrganizationDetailPageState extends State<OrganizationDetailPage> {
     final provider = context.watch<OrganizationProvider>();
     final org = _org(provider);
     final detail = provider.detailOf(widget.orgId);
-    final role = provider.roleIn(widget.orgId);
+    final role =
+        widget.oversight ? OrgRoles.systemAdmin : provider.roleIn(widget.orgId);
     final isAdmin = OrgPermissions.isAdmin(role);
+    final isOversight = OrgPermissions.isOversight(role);
+    final unread = provider.organizations
+            .where((o) => o.id == widget.orgId)
+            .firstOrNull
+            ?.unreadChatCount ??
+        0;
     final pendingCount = provider.pendingExpenseCount(widget.orgId);
 
     return Scaffold(
@@ -94,10 +116,20 @@ class _OrganizationDetailPageState extends State<OrganizationDetailPage> {
         context,
         title: org.name,
         badge: GfStatusBadge(
-          label: isAdmin ? 'ADMIN' : 'ANGGOTA',
-          tone: isAdmin ? GfTone.success : GfTone.neutral,
+          label: isOversight
+              ? 'PENGAWASAN'
+              : isAdmin
+                  ? 'ADMIN'
+                  : 'ANGGOTA',
+          tone: isOversight
+              ? GfTone.info
+              : isAdmin
+                  ? GfTone.success
+                  : GfTone.neutral,
         ),
         actions: [
+          if (org.isActive)
+            _ChatIconButton(unread: unread, onTap: () => _openChat(org)),
           IconButton(
             tooltip: 'Muat ulang',
             icon: Icon(Icons.refresh_rounded, color: context.colors.primaryText),
@@ -123,6 +155,15 @@ class _OrganizationDetailPageState extends State<OrganizationDetailPage> {
                 onHistory: _openHistory,
               ),
               const SizedBox(height: AppSpacing.md),
+              if (isOversight) ...[
+                const GfInfoBanner(
+                  tone: GfTone.info,
+                  icon: Icons.visibility_outlined,
+                  text:
+                      'Mode pengawasan System Admin: kamu melihat seluruh isi grup tanpa bisa mengubah data.',
+                ),
+                const SizedBox(height: AppSpacing.md),
+              ],
               Row(
                 children: [
                   if (OrgPermissions.canDeposit(role)) ...[
@@ -136,19 +177,21 @@ class _OrganizationDetailPageState extends State<OrganizationDetailPage> {
                     ),
                     const SizedBox(width: AppSpacing.sm),
                   ],
-                  Expanded(
-                    child: GfButton(
-                      label: 'Ajukan Pengeluaran',
-                      icon: Icons.remove_rounded,
-                      height: 44,
-                      style: isAdmin
-                          ? GfButtonStyle.outlined
-                          : GfButtonStyle.primary,
-                      onPressed: () => _openRequestExpense(org),
+                  if (OrgPermissions.canRequestExpense(role))
+                    Expanded(
+                      child: GfButton(
+                        label: 'Ajukan Pengeluaran',
+                        icon: Icons.remove_rounded,
+                        height: 44,
+                        style: isAdmin
+                            ? GfButtonStyle.outlined
+                            : GfButtonStyle.primary,
+                        onPressed: () => _openRequestExpense(org),
+                      ),
                     ),
-                  ),
                   if (!isAdmin) ...[
-                    const SizedBox(width: AppSpacing.sm),
+                    if (OrgPermissions.canRequestExpense(role))
+                      const SizedBox(width: AppSpacing.sm),
                     Expanded(
                       child: GfButton(
                         label: 'Riwayat Kas',
@@ -161,6 +204,15 @@ class _OrganizationDetailPageState extends State<OrganizationDetailPage> {
                   ],
                 ],
               ),
+              if (org.isActive) ...[
+                const SizedBox(height: AppSpacing.md),
+                _ChatEntryCard(
+                  unread: unread,
+                  memberCount: detail?.members.length ?? org.memberCount,
+                  readOnly: isOversight,
+                  onTap: () => _openChat(org),
+                ),
+              ],
               const SizedBox(height: AppSpacing.lg),
               _PillTabs(
                 index: _tab,
@@ -190,6 +242,109 @@ class _OrganizationDetailPageState extends State<OrganizationDetailPage> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ChatIconButton extends StatelessWidget {
+  final int unread;
+  final VoidCallback onTap;
+  const _ChatIconButton({required this.unread, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: 'Chat Grup',
+      onPressed: onTap,
+      icon: Badge(
+        isLabelVisible: unread > 0,
+        backgroundColor: context.colors.negative,
+        label: Text(unread > 99 ? '99+' : '$unread'),
+        child: Icon(Icons.forum_outlined, color: context.colors.primaryText),
+      ),
+    );
+  }
+}
+
+/// Pintu masuk Chat Grup di dashboard organisasi.
+class _ChatEntryCard extends StatelessWidget {
+  final int unread;
+  final int memberCount;
+  final bool readOnly;
+  final VoidCallback onTap;
+
+  const _ChatEntryCard({
+    required this.unread,
+    required this.memberCount,
+    required this.readOnly,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final subtitle = readOnly
+        ? 'Lihat percakapan anggota (hanya-baca)'
+        : unread > 0
+            ? '$unread pesan baru dari anggota'
+            : 'Diskusi kegiatan, kas & RAB bersama $memberCount anggota';
+    return GfCard(
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md, vertical: AppSpacing.sm + 2),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: context.colors.softSurface,
+              borderRadius: BorderRadius.circular(AppSpacing.radiusSm),
+            ),
+            child: Icon(Icons.forum_rounded,
+                color: context.colors.primaryText, size: 22),
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Chat Grup',
+                    style: AppTextStyles.billName.copyWith(
+                        color: context.colors.textPrimary, fontSize: 14)),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyles.footnote.copyWith(
+                    color: unread > 0 && !readOnly
+                        ? context.colors.primaryText
+                        : context.colors.mutedText,
+                    fontSize: 11.5,
+                    fontWeight:
+                        unread > 0 ? FontWeight.w700 : FontWeight.w400,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (unread > 0)
+            Container(
+              margin: const EdgeInsets.only(left: AppSpacing.sm),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: context.colors.negative,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(unread > 99 ? '99+' : '$unread',
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800)),
+            ),
+          Icon(Icons.chevron_right_rounded, color: context.colors.mutedText),
+        ],
       ),
     );
   }
@@ -539,7 +694,7 @@ class _RabTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rabs = context.watch<OrganizationProvider>().rabsOf(orgId);
-    final isAdmin = OrgPermissions.isAdmin(role);
+    final isAdmin = OrgPermissions.canCreateRab(role);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

@@ -10,6 +10,7 @@ import 'package:go_finance/features/governance/pages/cs_report_list_page.dart';
 import 'package:go_finance/features/governance/pages/cs_ticket_detail_page.dart';
 import 'package:go_finance/features/governance/providers/governance_provider.dart';
 import 'package:go_finance/features/organization/models/organization_models.dart';
+import 'package:go_finance/features/organization/pages/organization_detail_page.dart';
 import 'package:go_finance/features/organization/widgets/org_widgets.dart';
 import 'package:go_finance/screens/admin/admin_approval_screen.dart';
 
@@ -323,7 +324,7 @@ class _OrganizationsTab extends StatelessWidget {
             badge: GfStatusBadge(
                 label: o.isPending ? 'NEW' : o.statusLabel,
                 tone: organizationTone(o)),
-            actionLabel: o.isPending ? 'Review' : 'Detail',
+            actionLabel: o.isPending ? 'Review' : 'Lihat',
             onTap: () => Navigator.of(context).push(MaterialPageRoute(
               builder: (_) => _OrganizationReviewPage(organization: o),
             )),
@@ -465,6 +466,42 @@ class _OrganizationReviewPageState extends State<_OrganizationReviewPage> {
                     url: o.proofUrl,
                     label: 'Bukti Organisasi',
                     actionLabel: 'Buka',
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            GfCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const GfSectionLabel('Ringkasan Grup'),
+                  GfKeyValueRow(
+                      label: 'Jumlah Anggota', value: '${o.memberCount}'),
+                  GfKeyValueRow(
+                      label: 'Saldo Kas',
+                      value: formatRupiah(o.treasuryBalance),
+                      boldValue: true),
+                  GfKeyValueRow(
+                      label: 'Total Pemasukan',
+                      value: formatRupiah(o.totalDeposit)),
+                  GfKeyValueRow(
+                      label: 'Total Pengeluaran',
+                      value: formatRupiah(o.totalExpense)),
+                  const SizedBox(height: AppSpacing.sm),
+                  GfButton(
+                    label: 'Lihat Isi Grup',
+                    icon: Icons.visibility_outlined,
+                    style: GfButtonStyle.outlined,
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => OrganizationDetailPage(
+                          orgId: o.id,
+                          initial: o,
+                          oversight: true,
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),

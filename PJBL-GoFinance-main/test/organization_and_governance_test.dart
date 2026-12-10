@@ -18,7 +18,9 @@ import 'package:go_finance/features/governance/pages/cs_report_list_page.dart';
 import 'package:go_finance/features/governance/pages/cs_ticket_detail_page.dart';
 import 'package:go_finance/features/governance/pages/transaction_cancel_page.dart';
 import 'package:go_finance/features/organization/pages/create_organization_page.dart';
+import 'package:go_finance/core/widgets/bottom_nav_bar.dart';
 import 'package:go_finance/features/organization/pages/expense_detail_page.dart';
+import 'package:go_finance/features/organization/pages/organization_chat_page.dart';
 import 'package:go_finance/features/organization/pages/organization_detail_page.dart';
 import 'package:go_finance/features/organization/pages/organization_list_page.dart';
 import 'package:go_finance/features/organization/pages/organization_pending_page.dart';
@@ -42,6 +44,18 @@ class FakeApi extends AwsApiService {
   double balance = 5250000;
   Completer<void>? depositGate;
   Map<String, dynamic> overview = const {};
+  bool rabFinalized = false;
+  List<Map<String, dynamic>> rabItems = [
+    {'id': 1, 'item_name': 'Banner', 'qty': 2, 'unit_price': 150000, 'updated_by_name': 'Leon'},
+  ];
+  List<Map<String, dynamic>> activeEditors = [];
+  List<Map<String, dynamic>> chat = [
+    {'id': 1, 'message': 'Grup telah disetujui System Admin.', 'message_type': 'system', 'metadata': {'kind': 'org_approved'}},
+    {'id': 2, 'sender_user_id': 'u2', 'sender_name': 'Rizky Ramadhan', 'sender_role': 'member', 'message': 'Halo semua!', 'message_type': 'text'},
+    {'id': 3, 'message': 'Rizky mengajukan pengeluaran Rp 300.000', 'message_type': 'system', 'metadata': {'kind': 'expense_request', 'expense_id': '10', 'amount': 300000}},
+  ];
+  bool failChatSend = false;
+  int upsertCount = 0;
 
   @override
   Future<List<dynamic>> getOrganizations() async {
@@ -135,29 +149,105 @@ class FakeApi extends AwsApiService {
   Future<JsonMap> getRabDetail({
     required String orgId,
     required String rabId,
+    bool editing = false,
   }) async {
-    calls.add('getRabDetail:$rabId');
+    calls.add('getRabDetail:$rabId${editing ? ':editing' : ''}');
+    final isAdmin = myRole == 'group_admin';
     return {
-      'rab': {'id': rabId, 'event_name': 'Class Meeting 2027'},
-      'items': [
-        {'item_name': 'Banner', 'qty': 2, 'unit_price': 150000},
-      ],
+      'rab': {
+        'id': rabId,
+        'event_name': 'Class Meeting 2027',
+        'status': rabFinalized ? 'finalized' : 'draft',
+      },
+      'items': rabItems,
       'my_role': myRole,
-      'can_edit_now': canEditNow,
+      'can_edit_now': !rabFinalized && (isAdmin || canEditNow),
       'has_pending_edit_request': hasPendingEditRequest,
-      'pending_edit_requests': [],
+      'pending_edit_requests': isAdmin
+          ? [
+              {'id': 9, 'requester_name': 'Rizky Ramadhan', 'reason': 'Revisi harga', 'status': 'pending'},
+            ]
+          : [],
+      'editors': isAdmin
+          ? [
+              {'id': 7, 'requester_name': 'Dimas Pratama', 'reason': 'x', 'status': 'approved'},
+            ]
+          : [],
+      'active_editors': activeEditors,
+      'version': 3,
     };
   }
 
   @override
-  Future<JsonMap> saveRabItems({
+  Future<JsonMap> upsertRabItem({
+    required String orgId,
+    required String rabId,
+    String? itemId,
+    required Map<String, dynamic> item,
+  }) async {
+    upsertCount++;
+    calls.add('upsertRab:${itemId ?? 'new'}:${item['item_name']}');
+    final id = itemId ?? '${100 + upsertCount}';
+    final saved = {...item, 'id': id, 'updated_by_name': 'Saya'};
+    rabItems = [
+      ...rabItems.where((i) => '${i['id']}' != id),
+      saved,
+    ];
+    return {'item': saved, 'version': 3 + upsertCount};
+  }
+
+  @override
+  Future<JsonMap> deleteRabItem({
+    required String orgId,
+    required String rabId,
+    required String itemId,
+  }) async {
+    calls.add('deleteRab:$itemId');
+    rabItems = rabItems.where((i) => '${i['id']}' != itemId).toList();
+    return {'ok': true, 'version': 10};
+  }
+
+  @override
+  Future<JsonMap> setRabStatus({
     required String orgId,
     required String rabId,
     required String status,
-    required List<Map<String, dynamic>> items,
   }) async {
-    calls.add('saveRab:$rabId:$status:${items.length}');
-    return {};
+    calls.add('rabStatus:$rabId:$status');
+    rabFinalized = status == 'finalized';
+    return {'ok': true};
+  }
+
+  @override
+  Future<JsonMap> getOrganizationChat({
+    required String orgId,
+    String? afterId,
+  }) async {
+    calls.add('getChat:$orgId:${afterId ?? '-'}');
+    final after = int.tryParse(afterId ?? '') ?? 0;
+    return {
+      'data': chat.where((m) => (m['id'] as int) > after).toList(),
+      'my_role': myRole,
+    };
+  }
+
+  @override
+  Future<JsonMap> sendOrganizationChat({
+    required String orgId,
+    required String message,
+  }) async {
+    calls.add('sendChat:$orgId:$message');
+    if (failChatSend) throw Exception('Gagal mengirim pesan: offline');
+    final m = {
+      'id': chat.length + 1,
+      'sender_user_id': 'me',
+      'sender_name': 'Saya',
+      'message': message,
+      'message_type': 'text',
+      'is_mine': true,
+    };
+    chat = [...chat, m];
+    return {'message': m};
   }
 
   @override
@@ -599,9 +689,32 @@ void main() {
           isFalse);
     });
 
+    test('mode pengawasan System Admin hanya-baca', () {
+      expect(OrgRoles.normalize('system_admin'), OrgRoles.systemAdmin);
+      expect(OrgPermissions.canRequestExpense('system_admin'), isFalse);
+      expect(OrgPermissions.canDeposit('system_admin'), isFalse);
+      expect(OrgPermissions.canChat('system_admin'), isFalse);
+      expect(OrgPermissions.canChat('member'), isTrue);
+      expect(
+          OrgPermissions.canEditRab('system_admin', canEditNow: true), isFalse);
+      expect(
+          OrgPermissions.canRequestUndo(
+              _expense(ExpenseStatus.approved), 'system_admin'),
+          isFalse);
+      expect(
+          OrgPermissions.canRequestRabEdit('system_admin',
+              canEditNow: false, hasPendingRequest: false),
+          isFalse);
+    });
+
     test('kunci edit RAB', () {
       expect(OrgPermissions.canEditRab('group_admin', canEditNow: false),
           isTrue);
+      expect(
+          OrgPermissions.canEditRab('group_admin',
+              canEditNow: true, isFinalized: true),
+          isFalse,
+          reason: 'RAB final terkunci untuk semua');
       expect(OrgPermissions.canEditRab('member', canEditNow: false), isFalse);
       expect(OrgPermissions.canEditRab('member', canEditNow: true), isTrue);
       expect(
@@ -693,16 +806,16 @@ void main() {
       expect(api.calls, contains('addMember:u9'));
     });
 
-    test('RAB terkunci untuk member tanpa izin; terbuka 1x dengan izin',
+    test('RAB live: member tanpa izin ditolak, dengan izin bisa edit per baris',
         () async {
       final api = FakeApi()..myRole = 'member';
       final p = OrganizationProvider(api: api);
       await p.loadRabDetail(orgId: '1', rabId: '5');
-      const items = [RabItem(itemName: 'Banner', qty: 2, unitPrice: 150000)];
+      const row = RabItem(itemName: 'Konsumsi', qty: 30, unitPrice: 15000);
 
-      expect(await p.saveRabItems(orgId: '1', rabId: '5', items: items),
-          isFalse);
-      expect(api.calls.where((c) => c.startsWith('saveRab')), isEmpty);
+      expect(await p.upsertRabItem(orgId: '1', rabId: '5', item: row), isNull);
+      expect(p.error, contains('Izin edit'));
+      expect(api.calls.where((c) => c.startsWith('upsertRab')), isEmpty);
 
       // minta izin -> pending -> tidak boleh minta lagi
       expect(
@@ -713,46 +826,146 @@ void main() {
           await p.requestRabEdit(orgId: '1', rabId: '5', reason: 'Lagi'),
           isFalse);
 
-      // admin mengizinkan -> member dapat menyimpan (draft), tidak boleh finalisasi
+      // admin mengizinkan -> member edit live berkali-kali (izin tidak habis)
       api.canEditNow = true;
       await p.loadRabDetail(orgId: '1', rabId: '5');
-      expect(
-          await p.saveRabItems(
-              orgId: '1', rabId: '5', items: items, finalize: true),
-          isFalse);
-      expect(await p.saveRabItems(orgId: '1', rabId: '5', items: items),
+      final created =
+          await p.upsertRabItem(orgId: '1', rabId: '5', item: row);
+      expect(created?.id, isNotNull);
+      expect(p.rabDetailOf('5')!.items.map((i) => i.itemName),
+          containsAll(['Banner', 'Konsumsi']));
+      final updated = await p.upsertRabItem(
+          orgId: '1',
+          rabId: '5',
+          item: RabItem(id: created!.id, itemName: 'Konsumsi Panitia', qty: 30));
+      expect(updated?.itemName, 'Konsumsi Panitia');
+      expect(p.rabDetailOf('5')!.items.where((i) => i.id == created.id),
+          hasLength(1),
+          reason: 'baris diganti, bukan diduplikasi');
+      expect(await p.deleteRabItem(orgId: '1', rabId: '5', itemId: created.id!),
           isTrue);
-      expect(api.calls, contains('saveRab:5:draft:1'));
+      expect(p.rabDetailOf('5')!.items.any((i) => i.id == created.id), isFalse);
 
-      // member tidak boleh menyetujui izin edit
+      // member tidak boleh finalisasi / menyetujui / mencabut izin
+      expect(
+          await p.setRabFinalized(orgId: '1', rabId: '5', finalized: true),
+          isFalse);
       expect(
           await p.respondRabEdit(
               orgId: '1', rabId: '5', requestId: 9, approve: true),
           isFalse);
+      expect(await p.revokeRabEdit(orgId: '1', rabId: '5', requestId: 7),
+          isFalse);
     });
 
-    test('group_admin dapat finalisasi RAB & menyetujui izin edit', () async {
+    test('group_admin: setujui, cabut izin & finalisasi mengunci RAB',
+        () async {
       final api = FakeApi();
       final p = OrganizationProvider(api: api);
       await p.loadRabDetail(orgId: '1', rabId: '5');
-      expect(
-          await p.saveRabItems(
-            orgId: '1',
-            rabId: '5',
-            items: const [
-              RabItem(itemName: 'Banner', unitPrice: 1),
-              RabItem(itemName: '   '),
-            ],
-            finalize: true,
-          ),
-          isTrue);
-      expect(api.calls, contains('saveRab:5:finalized:1'),
-          reason: 'baris kosong dibuang');
+      expect(p.rabDetailOf('5')!.editors.single.requesterName, 'Dimas Pratama');
       expect(
           await p.respondRabEdit(
               orgId: '1', rabId: '5', requestId: 9, approve: true),
           isTrue);
       expect(api.calls, contains('respondRabEdit:9:approve'));
+      expect(await p.revokeRabEdit(orgId: '1', rabId: '5', requestId: 7),
+          isTrue);
+      expect(api.calls, contains('respondRabEdit:7:revoke'));
+
+      expect(
+          await p.setRabFinalized(orgId: '1', rabId: '5', finalized: true),
+          isTrue);
+      expect(api.calls, contains('rabStatus:5:finalized'));
+      expect(p.rabDetailOf('5')!.rab.isFinalized, isTrue);
+      expect(
+          await p.upsertRabItem(
+              orgId: '1', rabId: '5', item: const RabItem(itemName: 'X')),
+          isNull,
+          reason: 'RAB final terkunci bahkan untuk admin');
+    });
+
+    test('chat grup: muat, incremental, kirim optimistis & gagal', () async {
+      final api = FakeApi()..myRole = 'member';
+      final p = OrganizationProvider(api: api);
+      await p.loadDetail('1');
+      expect(await p.loadChat('1'), isTrue);
+      final msgs = p.chatOf('1');
+      expect(msgs, hasLength(3));
+      expect(msgs.first.isSystem, isTrue);
+      expect(msgs.last.expenseId, '10');
+      expect(msgs.last.amount, 300000);
+
+      // polling tanpa pesan baru
+      expect(await p.loadChat('1', incremental: true), isFalse);
+      expect(api.calls, contains('getChat:1:3'));
+
+      expect(await p.sendChat(orgId: '1', message: '  '), isFalse);
+      expect(await p.sendChat(orgId: '1', message: 'Rapat jam 3'), isTrue);
+      expect(p.chatOf('1').last.message, 'Rapat jam 3');
+      expect(p.chatOf('1').last.isPending, isFalse);
+      // polling berikutnya tidak menduplikasi pesan sendiri
+      await p.loadChat('1', incremental: true);
+      expect(p.chatOf('1').where((m) => m.message == 'Rapat jam 3'),
+          hasLength(1));
+
+      api.failChatSend = true;
+      expect(await p.sendChat(orgId: '1', message: 'Offline'), isFalse);
+      final failed = p.chatOf('1').last;
+      expect(failed.isFailed, isTrue);
+      api.failChatSend = false;
+      expect(
+          await p.sendChat(
+              orgId: '1', message: failed.message, retryLocalId: failed.id),
+          isTrue);
+      expect(p.chatOf('1').where((m) => m.isFailed), isEmpty);
+      expect(p.chatOf('1').where((m) => m.message == 'Offline'), hasLength(1));
+    });
+
+    test('chat grup: System Admin tidak dapat mengirim', () async {
+      final api = FakeApi()..myRole = 'system_admin';
+      final p = OrganizationProvider(api: api);
+      await p.loadDetail('1');
+      expect(p.roleIn('1'), OrgRoles.systemAdmin);
+      expect(await p.sendChat(orgId: '1', message: 'halo'), isFalse);
+      expect(api.calls.where((c) => c.startsWith('sendChat')), isEmpty);
+    });
+
+    test('jumlah chat belum dibaca dipertahankan saat detail dimuat', () async {
+      final api = FakeApi();
+      final p = OrganizationProvider(api: api);
+      p.setOrganizationsForTest([
+        OrganizationModel.fromJson({
+          'id': '1',
+          'name': 'OSIS',
+          'status': 'active',
+          'unread_chat_count': 4,
+        }),
+      ]);
+      await p.loadDetail('1');
+      expect(p.organizations.single.unreadChatCount, 4);
+      expect(p.totalUnreadChat, 4);
+      await p.loadChat('1');
+      expect(p.organizations.single.unreadChatCount, 0);
+    });
+  });
+
+  group('Pesan error HTTP', () {
+    test('404 API Gateway dijelaskan sebagai layanan belum aktif', () {
+      expect(
+          AwsApiService.describeHttpError(
+              'Gagal membuat laporan', 404, '{"message":"Not Found"}'),
+          contains('belum aktif di server'));
+      expect(
+          AwsApiService.describeHttpError(
+              'Gagal', 400, '{"error":"Saldo kas tidak cukup"}'),
+          'Gagal: Saldo kas tidak cukup');
+      expect(
+          AwsApiService.describeHttpError(
+              'Gagal', 404, '{"error":"Grup organisasi tidak ditemukan"}'),
+          'Gagal: Grup organisasi tidak ditemukan');
+      expect(AwsApiService.describeHttpError('Gagal', 502, 'Bad Gateway'),
+          contains('server sedang bermasalah'));
     });
   });
 
@@ -984,6 +1197,39 @@ void main() {
       expect(find.text('Rizky Ramadhan'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('kartu Chat Grup tampil untuk anggota grup aktif',
+        (tester) async {
+      await pumpDetail(tester, FakeApi()..myRole = 'member');
+      expect(find.text('Chat Grup'), findsOneWidget);
+      expect(find.byTooltip('Chat Grup'), findsOneWidget);
+    });
+
+    testWidgets('System Admin melihat isi grup dalam mode pengawasan',
+        (tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.75;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ChangeNotifierProvider<OrganizationProvider>(
+          create: (_) =>
+              OrganizationProvider(api: FakeApi()..myRole = 'system_admin'),
+          child: MaterialApp(
+            theme: ThemeData(extensions: const [AppPalette.light]),
+            home: const OrganizationDetailPage(orgId: '1', oversight: true),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('PENGAWASAN'), findsOneWidget);
+      expect(find.text('Isi Saldo'), findsNothing);
+      expect(find.text('Ajukan Pengeluaran'), findsNothing);
+      expect(find.text('Setujui'), findsNothing);
+      expect(find.text('Riwayat Kas'), findsOneWidget);
+      expect(find.text('Cetak Banner Utama'), findsOneWidget,
+          reason: 'admin tetap melihat isi pengeluaran');
+      expect(tester.takeException(), isNull);
+    });
   });
 
   // ─────────────────────────── Smoke test 393x852 (tanpa overflow) ───────────────────────────
@@ -1059,15 +1305,129 @@ void main() {
       expect(find.text('Banner'), findsOneWidget);
     });
 
-    testWidgets('RAB: admin dapat edit, member terkunci', (tester) async {
+    testWidgets('RAB live: admin kelola izin, member terkunci', (tester) async {
       await pumpScreen(tester, const RabEditorPage(orgId: '1', rabId: '5'));
-      expect(find.text('Simpan Perubahan RAB'), findsOneWidget);
       expect(find.text('Tambah Baris'), findsOneWidget);
+      expect(find.text('PERMINTAAN IZIN EDIT'), findsOneWidget);
+      expect(find.text('ANGGOTA DENGAN IZIN EDIT'), findsOneWidget);
+      expect(find.text('Cabut'), findsOneWidget);
+      expect(find.text('Tersimpan'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Finalisasi RAB'), 300,
+          scrollable: find.byType(Scrollable).first);
+      expect(find.text('Finalisasi RAB'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
 
       await pumpScreen(tester, const RabEditorPage(orgId: '1', rabId: '5'),
           api: FakeApi()..myRole = 'member');
-      expect(find.text('Simpan Perubahan RAB'), findsNothing);
-      expect(find.text('Minta Izin Edit ke Admin'), findsOneWidget);
+      expect(find.text('Tambah Baris'), findsNothing);
+      expect(find.text('Minta Izin Edit'), findsOneWidget);
+      expect(find.text('Finalisasi RAB'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('RAB live: member berizin mengetik -> tersimpan otomatis',
+        (tester) async {
+      final api = FakeApi()
+        ..myRole = 'member'
+        ..canEditNow = true
+        ..activeEditors = [
+          {'user_id': 'u1', 'name': 'Leon Nayottama', 'is_me': false},
+        ];
+      await pumpScreen(tester, const RabEditorPage(orgId: '1', rabId: '5'),
+          api: api);
+      expect(find.textContaining('Izin edit dari Admin aktif'), findsOneWidget);
+      expect(find.text('Leon sedang mengedit'), findsOneWidget);
+
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Banner'), 'Banner Besar');
+      await tester.pump();
+      expect(find.text('Menyimpan…'), findsWidgets);
+      await tester.pump(const Duration(milliseconds: 800));
+      await tester.pumpAndSettle();
+      expect(api.calls, contains('upsertRab:1:Banner Besar'));
+      expect(find.text('Tersimpan'), findsOneWidget);
+
+      // baris baru baru dikirim setelah nama item diisi
+      await tester.ensureVisible(find.text('Tambah Baris'));
+      await tester.tap(find.text('Tambah Baris'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 1));
+      expect(api.calls.where((c) => c.startsWith('upsertRab:new')), isEmpty);
+      // Baris baru otomatis fokus ke kolom "Nama Item".
+      tester.testTextInput.enterText('Sound System');
+      await tester.pump(const Duration(milliseconds: 800));
+      await tester.pumpAndSettle();
+      expect(api.calls, contains('upsertRab:new:Sound System'));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('RAB live: perubahan anggota lain muncul saat sinkron',
+        (tester) async {
+      final api = FakeApi();
+      await pumpScreen(
+          tester,
+          const RabEditorPage(
+              orgId: '1', rabId: '5', pollInterval: Duration(seconds: 1)),
+          api: api);
+      expect(find.widgetWithText(TextField, 'Banner'), findsOneWidget);
+      api.rabItems = [
+        {'id': 1, 'item_name': 'Banner Outdoor', 'qty': 2, 'unit_price': 150000, 'updated_by_name': 'Dimas'},
+        {'id': 2, 'item_name': 'Snack', 'qty': 40, 'unit_price': 5000, 'updated_by_name': 'Dimas'},
+      ];
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextField, 'Banner Outdoor'), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Snack'), findsOneWidget);
+      expect(find.text('Dimas'), findsWidgets);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Chat grup: bubble, kartu aktivitas & kirim pesan',
+        (tester) async {
+      final api = FakeApi()..myRole = 'member';
+      await pumpScreen(tester, const OrganizationChatPage(orgId: '1'),
+          api: api);
+      expect(find.text('Halo semua!'), findsOneWidget);
+      expect(find.text('Rizky Ramadhan'), findsOneWidget);
+      expect(find.text('Rizky mengajukan pengeluaran Rp 300.000'),
+          findsOneWidget);
+      expect(find.text('Hari ini'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Siap, besok rapat');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Kirim'));
+      await tester.pumpAndSettle();
+      expect(api.calls, contains('sendChat:1:Siap, besok rapat'));
+      expect(find.text('Siap, besok rapat'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Chat grup: System Admin hanya-baca', (tester) async {
+      final api = FakeApi()..myRole = 'system_admin';
+      await pumpScreen(tester, const OrganizationChatPage(orgId: '1'),
+          api: api);
+      expect(find.textContaining('Mode pengawasan System Admin'),
+          findsOneWidget);
+      expect(find.byTooltip('Kirim'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Tab Bantuan di bottom nav membuka Pusat Bantuan',
+        (tester) async {
+      await pumpScreen(tester, const CsReportListPage(asMainTab: true));
+      expect(find.text('Bantuan'), findsOneWidget);
+      expect(find.byType(AppBottomNav), findsOneWidget);
+      expect(find.text('Buat Laporan'), findsOneWidget);
+      expect(find.text('#SUP-2041'), findsOneWidget);
+
+      // HP sempit (360 px): 6 tab + tombol Scan tetap tanpa overflow.
+      await tester.binding.setSurfaceSize(const Size(360, 740));
+      await tester.pumpAndSettle();
+      final error = tester.takeException();
+      expect(error, isNull,
+          reason: error is FlutterError ? error.toStringDeep() : '$error');
     });
 
     testWidgets('Pusat Bantuan, buat laporan & detail tiket', (tester) async {

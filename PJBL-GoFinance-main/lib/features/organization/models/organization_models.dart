@@ -6,16 +6,26 @@ class OrgRoles {
   static const String groupAdmin = 'group_admin';
   static const String member = 'member';
 
+  /// System Admin Go Finance yang membuka grup dalam mode pengawasan
+  /// (hanya-baca, bukan anggota grup).
+  static const String systemAdmin = 'system_admin';
+
   static String normalize(String? raw) {
     final r = (raw ?? '').trim().toLowerCase();
     if (r == 'group_admin' || r == 'admin' || r == 'owner' || r == 'groupadmin') {
       return groupAdmin;
     }
+    if (r == 'system_admin' || r == 'systemadmin' || r == 'super_admin') {
+      return systemAdmin;
+    }
     return member;
   }
 
-  static String label(String role) =>
-      normalize(role) == groupAdmin ? 'Admin' : 'Anggota';
+  static String label(String role) => switch (normalize(role)) {
+        groupAdmin => 'Admin',
+        systemAdmin => 'System Admin',
+        _ => 'Anggota',
+      };
 }
 
 /// Status grup organisasi.
@@ -45,6 +55,7 @@ class OrganizationModel {
   final String creatorUsername;
   final String? rejectReason;
   final DateTime? createdAt;
+  final int unreadChatCount;
 
   const OrganizationModel({
     required this.id,
@@ -63,12 +74,16 @@ class OrganizationModel {
     this.creatorUsername = '',
     this.rejectReason,
     this.createdAt,
+    this.unreadChatCount = 0,
   });
 
   bool get isActive => status == OrganizationStatus.active;
   bool get isPending => status == OrganizationStatus.pendingApproval;
   bool get isRejected => status == OrganizationStatus.rejected;
   bool get isGroupAdmin => myRole == OrgRoles.groupAdmin;
+
+  /// `true` bila dibuka System Admin dalam mode pengawasan (hanya-baca).
+  bool get isOversight => myRole == OrgRoles.systemAdmin;
   String get initials => initialsOf(name, fallback: 'OR');
 
   String get statusLabel => switch (status) {
@@ -83,6 +98,7 @@ class OrganizationModel {
     String? myRole,
     double? totalDeposit,
     double? totalExpense,
+    int? unreadChatCount,
   }) =>
       OrganizationModel(
         id: id,
@@ -101,6 +117,7 @@ class OrganizationModel {
         creatorUsername: creatorUsername,
         rejectReason: rejectReason,
         createdAt: createdAt,
+        unreadChatCount: unreadChatCount ?? this.unreadChatCount,
       );
 
   factory OrganizationModel.fromJson(Map<String, dynamic> json) {
@@ -149,6 +166,8 @@ class OrganizationModel {
       rejectReason: jsonStringOrNull(
           json, ['reject_reason', 'rejectReason', 'admin_reason', 'reason']),
       createdAt: jsonDate(json, ['created_at', 'createdAt']),
+      unreadChatCount:
+          jsonInt(json, ['unread_chat_count', 'unreadChatCount']),
     );
   }
 }
@@ -436,23 +455,39 @@ class RabModel {
 }
 
 class RabItem {
+  /// ID baris di server; `null` untuk baris baru yang belum tersimpan.
+  final String? id;
   final String itemName;
   final String category;
   final double qty;
   final String unit;
   final double unitPrice;
   final String notes;
+  final String updatedByName;
+  final DateTime? updatedAt;
 
   const RabItem({
+    this.id,
     required this.itemName,
     this.category = '',
     this.qty = 1,
     this.unit = 'pcs',
     this.unitPrice = 0,
     this.notes = '',
+    this.updatedByName = '',
+    this.updatedAt,
   });
 
   double get subtotal => qty * unitPrice;
+
+  /// Dua baris dianggap sama isinya (abaikan metadata editor).
+  bool sameContentAs(RabItem o) =>
+      itemName == o.itemName &&
+      category == o.category &&
+      qty == o.qty &&
+      unit == o.unit &&
+      unitPrice == o.unitPrice &&
+      notes == o.notes;
 
   Map<String, dynamic> toJson() => {
         'item_name': itemName,
@@ -464,12 +499,16 @@ class RabItem {
       };
 
   factory RabItem.fromJson(Map<String, dynamic> json) => RabItem(
+        id: jsonStringOrNull(json, ['id', 'item_id', 'itemId']),
         itemName: jsonString(json, ['item_name', 'itemName', 'name']),
         category: jsonString(json, ['category']),
         qty: jsonDouble(json, ['qty', 'quantity'], fallback: 1),
         unit: jsonString(json, ['unit'], fallback: 'pcs'),
         unitPrice: jsonDouble(json, ['unit_price', 'unitPrice', 'price']),
         notes: jsonString(json, ['notes', 'note']),
+        updatedByName:
+            jsonString(json, ['updated_by_name', 'updatedByName']),
+        updatedAt: jsonDate(json, ['updated_at', 'updatedAt']),
       );
 
   static double totalOf(Iterable<RabItem> items) =>
@@ -507,13 +546,43 @@ class RabEditRequest {
       );
 }
 
+/// Anggota yang sedang membuka editor RAB (indikator live).
+class RabActiveEditor {
+  final String userId;
+  final String name;
+  final bool isMe;
+
+  const RabActiveEditor({
+    required this.userId,
+    required this.name,
+    this.isMe = false,
+  });
+
+  String get initials => initialsOf(name);
+
+  factory RabActiveEditor.fromJson(Map<String, dynamic> json) =>
+      RabActiveEditor(
+        userId: jsonString(json, ['user_id', 'userId']),
+        name: jsonString(json, ['name', 'full_name'], fallback: 'Anggota'),
+        isMe: jsonBool(json, ['is_me', 'isMe']),
+      );
+}
+
 class RabDetail {
   final RabModel rab;
   final List<RabItem> items;
   final String myRole;
+
+  /// Dihitung server: admin grup, atau member dengan izin aktif, dan RAB
+  /// belum final.
   final bool canEditNow;
   final bool hasPendingEditRequest;
   final List<RabEditRequest> pendingEditRequests;
+
+  /// Anggota yang sedang memegang izin edit (bisa dicabut admin).
+  final List<RabEditRequest> editors;
+  final List<RabActiveEditor> activeEditors;
+  final int version;
 
   const RabDetail({
     required this.rab,
@@ -522,10 +591,18 @@ class RabDetail {
     this.canEditNow = false,
     this.hasPendingEditRequest = false,
     this.pendingEditRequests = const [],
+    this.editors = const [],
+    this.activeEditors = const [],
+    this.version = 0,
   });
 
   bool get isGroupAdmin => myRole == OrgRoles.groupAdmin;
+  bool get isOversight => myRole == OrgRoles.systemAdmin;
   double get total => RabItem.totalOf(items);
+
+  /// Anggota lain (bukan saya) yang sedang mengedit.
+  List<RabActiveEditor> get otherActiveEditors =>
+      activeEditors.where((e) => !e.isMe).toList();
 
   factory RabDetail.fromJson(Map<String, dynamic> json) => RabDetail(
         rab: RabModel.fromJson(jsonMap(json['rab'])),
@@ -540,5 +617,106 @@ class RabDetail {
                     json['pendingEditRequests'])
                 .map(RabEditRequest.fromJson)
                 .toList(),
+        editors: jsonMapList(json['editors'])
+            .map(RabEditRequest.fromJson)
+            .toList(),
+        activeEditors: jsonMapList(
+                json['active_editors'] ?? json['activeEditors'])
+            .map(RabActiveEditor.fromJson)
+            .toList(),
+        version: jsonInt(json, ['version'],
+            fallback: jsonInt(jsonMap(json['rab']), ['version'])),
       );
+}
+
+// ─────────────────────────── Chat Grup ───────────────────────────
+
+class OrgChatMessage {
+  final String id;
+  final String senderUserId;
+  final String senderName;
+  final String senderRole;
+  final String message;
+
+  /// `text` atau `system` (aktivitas grup otomatis).
+  final String type;
+
+  /// Jenis aktivitas sistem, mis. `expense_request`, `deposit`, `rab_finalized`.
+  final String kind;
+  final double? amount;
+
+  /// Referensi aktivitas sistem (untuk membuka detail terkait).
+  final String? expenseId;
+  final String? rabId;
+  final bool isMine;
+  final DateTime createdAt;
+
+  /// `true` untuk pesan optimistis yang masih dikirim.
+  final bool isPending;
+
+  /// `true` bila pengiriman gagal (bisa dikirim ulang).
+  final bool isFailed;
+
+  const OrgChatMessage({
+    required this.id,
+    this.senderUserId = '',
+    this.senderName = '',
+    this.senderRole = '',
+    required this.message,
+    this.type = 'text',
+    this.kind = '',
+    this.amount,
+    this.expenseId,
+    this.rabId,
+    this.isMine = false,
+    required this.createdAt,
+    this.isPending = false,
+    this.isFailed = false,
+  });
+
+  bool get isSystem => type == 'system';
+  bool get isFromGroupAdmin => OrgRoles.normalize(senderRole) == OrgRoles.groupAdmin;
+  String get initials => initialsOf(senderName);
+
+  /// ID numerik server (pesan lokal/optimistis bernilai 0).
+  int get serverId => int.tryParse(id) ?? 0;
+
+  OrgChatMessage copyWith({bool? isPending, bool? isFailed}) => OrgChatMessage(
+        id: id,
+        senderUserId: senderUserId,
+        senderName: senderName,
+        senderRole: senderRole,
+        message: message,
+        type: type,
+        kind: kind,
+        amount: amount,
+        expenseId: expenseId,
+        rabId: rabId,
+        isMine: isMine,
+        createdAt: createdAt,
+        isPending: isPending ?? this.isPending,
+        isFailed: isFailed ?? this.isFailed,
+      );
+
+  factory OrgChatMessage.fromJson(Map<String, dynamic> json) {
+    final meta = jsonMap(json['metadata']);
+    final hasAmount = meta['amount'] != null;
+    return OrgChatMessage(
+      id: jsonString(json, ['id', 'message_id']),
+      senderUserId: jsonString(json, ['sender_user_id', 'senderUserId']),
+      senderName: jsonString(json, ['sender_name', 'senderName'],
+          fallback: 'Anggota'),
+      senderRole: jsonString(json, ['sender_role', 'senderRole']),
+      message: jsonString(json, ['message', 'body']),
+      type: jsonString(json, ['message_type', 'type'], fallback: 'text'),
+      kind: jsonString(meta, ['kind']),
+      amount: hasAmount ? jsonDouble(meta, ['amount']) : null,
+      expenseId: jsonStringOrNull(meta, ['expense_id']),
+      rabId: jsonStringOrNull(meta, ['rab_id']),
+      isMine: jsonBool(json, ['is_mine', 'isMine']),
+      createdAt:
+          (jsonDate(json, ['created_at', 'createdAt']) ?? DateTime.now())
+              .toLocal(),
+    );
+  }
 }
